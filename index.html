@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KET · CUP 1–7 — Ôn luyện Speaking</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600;6..72,700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand-logo">KET<span>/ CUP 1–7</span></div>
+        <span class="badge-original">ĐỀ GỐC NGUYÊN BẢN</span>
+      </div>
+      <div class="save-status">
+        <span class="save-dot"></span>
+        <span id="saveStatusText">Tự lưu trên thiết bị</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero -->
+    <section class="hero">
+      <div>
+        <div class="hero-eyebrow">CAMBRIDGE KEY ENGLISH TEST · CUP 1–7</div>
+        <h1 class="hero-title">Ôn luyện theo sách.<br />Từng phần, từng đề.</h1>
+        <p class="hero-subtitle">
+          Nội dung đề Speaking hiển thị bằng ảnh trang gốc từ PDF<br />
+          Paper 3 · Speaking (Part 1 &amp; Part 2)
+        </p>
+      </div>
+      <aside class="hero-note">
+        <div class="hero-note-title">Giữ nguyên bản gốc</div>
+        <div class="hero-note-desc">
+          Không sửa hoặc thêm chữ vào đề<br />
+          Đầy đủ 28 đề Speaking từ CUP 1 đến CUP 7
+        </div>
+      </aside>
+    </section>
+
+    <!-- 7 Books -->
+    <section class="book-grid" id="bookGrid" aria-label="Chọn bộ sách KET"></section>
+
+    <!-- Current Book Title & 4 Tests -->
+    <h2 class="section-heading" id="currentBookHeading">KET – CUP 1</h2>
+    <section class="test-grid" id="testGrid" aria-label="Chọn đề thi"></section>
+
+    <!-- Mode Pills + Reset -->
+    <section class="mode-row">
+      <div class="mode-pills" id="modePills">
+        <button class="mode-pill active" data-mode="practice">Speaking</button>
+        <button class="mode-pill" data-mode="guide">Gợi ý &amp; Đáp án mẫu</button>
+        <button class="mode-pill" data-mode="allpages">Tất cả trang gốc</button>
+      </div>
+      <button class="btn-outline" id="btnResetTest">Làm lại đề này</button>
+    </section>
+
+    <!-- Timer Bar -->
+    <section class="timer-bar">
+      <div class="timer-left">
+        <div>
+          <span class="timer-label">THỜI GIAN CÒN LẠI</span>
+          <span class="timer-clock" id="timerClock">00:10:00</span>
+        </div>
+        <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 10 phút (Part 1: 5–6 phút, Part 2: 3–4 phút)</span>
+      </div>
+      <div class="timer-actions">
+        <button class="btn-outline" id="btnTimerToggle">Bắt đầu luyện</button>
+        <button class="btn-primary" id="btnFinishTest">Hoàn thành bài</button>
+      </div>
+    </section>
+
+    <!-- Main Content Area -->
+    <section id="mainContent"></section>
+  </main>
+
+  <footer class="footer">
+    <span id="footerBook">KET · CUP 1–7</span>
+    <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–7 · Ghi chú tự lưu trên thiết bị</span>
+  </footer>
+
+  <!-- Zoom Modal -->
+  <div class="modal-backdrop" id="zoomModal" role="dialog" aria-modal="true" aria-label="Phóng to trang đề">
+    <div class="modal-content">
+      <div class="modal-head">
+        <strong id="zoomTitle">Trang gốc</strong>
+        <button class="btn-outline" id="btnCloseZoom">Đóng</button>
+      </div>
+      <div class="modal-body">
+        <img id="zoomImg" src="" alt="Trang đề phóng to" />
+      </div>
+    </div>
+  </div>
+
+  <script src="data/speaking_data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
