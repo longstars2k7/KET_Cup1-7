@@ -1,7 +1,8 @@
 (function () {
   const DATA = window.KET_LISTENING_DATA;
-  const STORAGE_KEY = "ket_listening_state_v1";
+  const STORAGE_KEY = "ket_listening_state_v2";
   const DEFAULT_TIMER_SEC = 1800; // 30 minutes
+  const FIVE_MIN_SEC = 300;
 
   const PARTS_META = [
     { id: "part1", label: "Part 1", sub: "Questions 1–5 · Tranh", range: [1, 5] },
@@ -11,6 +12,8 @@
     { id: "part5", label: "Part 5", sub: "Questions 21–25 · Điền từ", range: [21, 25] }
   ];
 
+  const FLAG_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 3v18h2v-7h10l-1.5-4L17 6H7V3H5z"/></svg>`;
+
   const state = {
     bookId: "ket1",
     testId: "t1",
@@ -19,12 +22,16 @@
     timerSeconds: DEFAULT_TIMER_SEC,
     timerRunning: false,
     timerFinished: false,
-    answers: {},   // { "ket1_t1": { "1": "B", ... } }
-    submitted: {}  // { "ket1_t1": true }
+    resultTableOpen: true,
+    answers: {},      // { "ket1_t1": { "1": "B", ... } }
+    flagged: {},      // { "ket1_t1": { "1": true, ... } }
+    submitted: {},    // { "ket1_t1": true }
+    playedAudios: {}  // { "assets/audio/...": true }
   };
 
   let timerInterval = null;
   let currentAudioSrc = "";
+  let lastValidAudioTime = 0;
 
   function testKey(bookId = state.bookId, testId = state.testId) {
     return `${bookId}_${testId}`;
@@ -38,7 +45,9 @@
       if (saved.bookId && DATA.books.some(b => b.id === saved.bookId)) state.bookId = saved.bookId;
       if (saved.testId) state.testId = saved.testId;
       if (saved.answers) state.answers = saved.answers;
+      if (saved.flagged) state.flagged = saved.flagged;
       if (saved.submitted) state.submitted = saved.submitted;
+      if (saved.playedAudios) state.playedAudios = saved.playedAudios;
     } catch (e) {
       // ignore storage errors
     }
@@ -50,7 +59,9 @@
         bookId: state.bookId,
         testId: state.testId,
         answers: state.answers,
-        submitted: state.submitted
+        flagged: state.flagged,
+        submitted: state.submitted,
+        playedAudios: state.playedAudios
       }));
       const el = document.getElementById("saveStatusText");
       if (el) {
@@ -77,6 +88,12 @@
     return state.answers[k];
   }
 
+  function getTestFlags(bookId = state.bookId, testId = state.testId) {
+    const k = testKey(bookId, testId);
+    if (!state.flagged[k]) state.flagged[k] = {};
+    return state.flagged[k];
+  }
+
   function isTestSubmitted(bookId = state.bookId, testId = state.testId) {
     return Boolean(state.submitted[testKey(bookId, testId)]);
   }
@@ -97,6 +114,10 @@
       .replace(/[’‘]/g, "'")
       .replace(/\s+/g, " ")
       .replace(/^[.,;:!?]+|[.,;:!?]+$/g, "");
+  }
+
+  function normalizeNoSpace(s) {
+    return normalizeText(s).replace(/\s+/g, "");
   }
 
   function expandKeyVariants(keyStr) {
@@ -121,8 +142,9 @@
     if (Number(qNum) <= 15) {
       return u === normalizeText(keyVal);
     }
+    const uNoSpace = normalizeNoSpace(userVal);
     const accepted = expandKeyVariants(keyVal);
-    return accepted.includes(u);
+    return accepted.some(v => v === u || v.replace(/\s+/g, "") === uNoSpace);
   }
 
   function computeTestScore(book, test) {
@@ -148,29 +170,56 @@
     return `00:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   }
 
+  function formatAudioTime(sec) {
+    if (!isFinite(sec) || sec < 0) return "00:00";
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
   function updateTimerUI() {
     const clock = document.getElementById("timerClock");
+    const floatingBox = document.getElementById("floatingTimer");
+    const floatingClock = document.getElementById("floatingTimerClock");
     const meta = document.getElementById("timerMeta");
     const btnToggle = document.getElementById("btnTimerToggle");
     const btnFinish = document.getElementById("btnFinishTest");
     const submitted = isTestSubmitted();
 
-    clock.textContent = formatTime(state.timerSeconds);
+    const formatted = formatTime(state.timerSeconds);
+    clock.textContent = formatted;
+    floatingClock.textContent = formatted;
+
+    const isRed = state.timerSeconds <= FIVE_MIN_SEC;
+    clock.classList.toggle("is-red", isRed);
+    clock.classList.toggle("is-green", !isRed);
+    floatingBox.classList.toggle("is-red", isRed);
+    floatingBox.classList.toggle("is-green", !isRed);
+
     if (state.timerFinished || submitted) {
       meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
       btnToggle.textContent = "Đặt lại đồng hồ";
-      btnFinish.textContent = submitted ? "Đã chấm điểm" : "Nộp bài & Chấm điểm";
+      btnFinish.textContent = submitted ? "Đã gửi bài" : "Gửi toàn bộ bài";
     } else if (state.timerRunning) {
-      meta.textContent = "Đang đếm ngược · 30 phút Listening";
+      meta.textContent = isRed ? "5 phút cuối! Hãy kiểm tra lại đáp án" : "Đang đếm ngược · 30 phút Listening";
       btnToggle.textContent = "Tạm dừng";
-      btnFinish.textContent = "Nộp bài & Chấm điểm";
+      btnFinish.textContent = "Gửi toàn bộ bài";
     } else {
       meta.textContent = state.timerSeconds === DEFAULT_TIMER_SEC
         ? "Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)"
         : "Đang tạm dừng";
       btnToggle.textContent = state.timerSeconds === DEFAULT_TIMER_SEC ? "Bắt đầu luyện" : "Tiếp tục";
-      btnFinish.textContent = "Nộp bài & Chấm điểm";
+      btnFinish.textContent = "Gửi toàn bộ bài";
     }
+  }
+
+  function startAudioFromStartButton() {
+    const audioEl = document.getElementById("audioPlayer");
+    const submitted = isTestSubmitted();
+    if (!submitted && state.playedAudios[currentAudioSrc]) return;
+    audioEl.play().catch(() => {
+      // ignore autoplay block if any
+    });
   }
 
   function toggleTimer() {
@@ -178,11 +227,15 @@
       resetTimer();
       return;
     }
+    const isFreshStart = !state.timerRunning && state.timerSeconds === DEFAULT_TIMER_SEC;
     if (state.timerRunning) {
       clearInterval(timerInterval);
       state.timerRunning = false;
     } else {
       state.timerRunning = true;
+      if (isFreshStart) {
+        startAudioFromStartButton();
+      }
       timerInterval = setInterval(() => {
         if (state.timerSeconds > 0) {
           state.timerSeconds--;
@@ -206,7 +259,49 @@
     updateTimerUI();
   }
 
-  // Audio Player
+  // Custom Audio Player
+  function updateAudioControlsUI() {
+    const audioEl = document.getElementById("audioPlayer");
+    const btnPlay = document.getElementById("btnAudioPlay");
+    const btnBack = document.getElementById("btnSeekBack");
+    const btnFwd = document.getElementById("btnSeekFwd");
+    const progressWrap = document.getElementById("audioProgressWrap");
+    const progressFill = document.getElementById("audioProgressFill");
+    const timeText = document.getElementById("audioTimeText");
+    const lockTag = document.getElementById("audioLockTag");
+
+    const submitted = isTestSubmitted();
+    const alreadyPlayedOnce = Boolean(state.playedAudios[currentAudioSrc]);
+
+    // Seek controls only visible/enabled AFTER submission
+    btnBack.style.display = submitted ? "inline-flex" : "none";
+    btnFwd.style.display = submitted ? "inline-flex" : "none";
+    progressWrap.classList.toggle("seekable", submitted);
+
+    if (submitted) {
+      lockTag.textContent = "🔓 Đã mở khóa tua audio";
+      lockTag.classList.add("unlocked");
+      btnPlay.disabled = false;
+      btnPlay.textContent = audioEl.paused ? "▶ Phát Audio" : "⏸ Tạm dừng";
+    } else if (alreadyPlayedOnce) {
+      lockTag.textContent = "🔒 Đã nghe 1/1 lần";
+      lockTag.classList.remove("unlocked");
+      btnPlay.disabled = true;
+      btnPlay.textContent = "✓ Đã nghe xong (1/1)";
+    } else {
+      lockTag.textContent = "🔒 Nghe 1 lần · Không tua";
+      lockTag.classList.remove("unlocked");
+      btnPlay.disabled = false;
+      btnPlay.textContent = audioEl.paused ? "▶ Phát Audio" : "⏸ Tạm dừng";
+    }
+
+    const dur = audioEl.duration || 0;
+    const cur = audioEl.currentTime || 0;
+    const pct = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+    progressFill.style.width = `${pct}%`;
+    timeText.textContent = `${formatAudioTime(cur)} / ${formatAudioTime(dur)}`;
+  }
+
   function updateAudioBar() {
     const book = getCurrentBook();
     const test = getCurrentTest();
@@ -214,13 +309,14 @@
     const badge = document.getElementById("audioBadge");
     const title = document.getElementById("audioTitle");
     const sub = document.getElementById("audioSub");
+    const submitted = isTestSubmitted();
 
     let targetSrc = "";
     if (test.audio.mode === "single") {
       targetSrc = test.audio.src;
       badge.textContent = "FULL TEST AUDIO";
       title.textContent = `${book.title} · ${test.title}`;
-      sub.textContent = "1 file audio cho cả 5 phần (Part 1 – Part 5)";
+      sub.textContent = submitted ? "Đã nộp bài · Có thể nghe lại và tua tự do" : "1 file audio · Chỉ nghe 1 lần, không tua khi đang làm bài";
     } else {
       targetSrc = test.audio.tracks[state.partId] || test.audio.tracks.part1;
       const partIdx = PARTS_META.findIndex(p => p.id === state.partId) + 1;
@@ -228,15 +324,17 @@
       const trackNum = trackMatch ? trackMatch[1] : String(partIdx).padStart(2, "0");
       badge.textContent = `PART ${partIdx} · TRACK ${trackNum}`;
       title.textContent = `${book.title} · ${test.title} · Part ${partIdx}`;
-      sub.textContent = "Audio tự động chuyển theo từng Part";
+      sub.textContent = submitted ? "Đã nộp bài · Có thể nghe lại và tua tự do" : "Mỗi Part nghe 1 lần · Không tua khi đang làm bài";
     }
 
     if (currentAudioSrc !== targetSrc) {
       currentAudioSrc = targetSrc;
+      lastValidAudioTime = 0;
       audioEl.src = targetSrc;
     }
     audioEl.defaultPlaybackRate = 1;
     audioEl.playbackRate = 1;
+    updateAudioControlsUI();
   }
 
   // Render Books & Tests
@@ -305,49 +403,147 @@
     });
   }
 
-  // Answer handlers
-  function setAnswer(qNum, val) {
+  function renderResultSummaryCard() {
+    const container = document.getElementById("resultSummaryContainer");
+    if (!isTestSubmitted() || state.mode !== "practice") {
+      container.innerHTML = "";
+      return;
+    }
+
+    const book = getCurrentBook();
+    const test = getCurrentTest();
+    const ans = getTestAnswers();
+    const { correct, total } = computeTestScore(book, test);
+
+    const rowsHtml = Array.from({ length: 25 }, (_, i) => {
+      const q = i + 1;
+      const qStr = String(q);
+      const userVal = ans[qStr] || "";
+      const keyVal = test.keys[qStr] || "";
+      const ok = userVal ? isAnswerCorrect(q, userVal, keyVal) : false;
+      return `
+        <tr>
+          <td><strong>${q}</strong></td>
+          <td>${userVal ? escapeHtml(userVal) : "<span style='color:var(--text-light)'>—</span>"}</td>
+          <td><strong>${escapeHtml(keyVal)}</strong></td>
+          <td style="font-weight:700;color:${ok ? "#1e6b43" : "var(--danger)"}">${ok ? "Đúng" : "Sai"}</td>
+        </tr>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <div class="result-summary-card">
+        <h3 class="result-summary-title">${escapeHtml(book.title)} · ${escapeHtml(test.title)} · Đúng ${correct}/${total} câu</h3>
+        <p class="result-summary-sub">Đã hoàn thành bài thi Paper 2 Listening. Bạn có thể tua và nghe lại audio hoặc xem chi tiết từng câu.</p>
+        <button class="btn-outline" id="btnOpenFullKey" type="button">Xem đáp án và Test Key mẫu gốc</button>
+        <div>
+          <button class="result-table-toggle" id="btnToggleResultTable" type="button">
+            ${state.resultTableOpen ? "▼" : "▶"} Xem đúng / sai từng câu
+          </button>
+        </div>
+        ${state.resultTableOpen ? `
+          <div class="result-table-wrap">
+            <table class="guide-table" style="margin-top:0;">
+              <thead>
+                <tr>
+                  <th>Câu</th>
+                  <th>Bài làm của bạn</th>
+                  <th>Đáp án gốc</th>
+                  <th>Kết quả</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        ` : ""}
+      </div>
+    `;
+
+    document.getElementById("btnOpenFullKey").addEventListener("click", () => {
+      state.mode = "answerkey";
+      renderAll();
+    });
+    document.getElementById("btnToggleResultTable").addEventListener("click", () => {
+      state.resultTableOpen = !state.resultTableOpen;
+      renderResultSummaryCard();
+    });
+  }
+
+  // Answer & Flag handlers
+  function setAnswer(qNum, val, sourceEl) {
     const ans = getTestAnswers();
     ans[String(qNum)] = val;
     savePersisted();
+    syncQuestionUI(qNum, val, sourceEl);
     refreshProgressIndicators();
+  }
+
+  function toggleFlag(qNum) {
+    const flags = getTestFlags();
+    const key = String(qNum);
+    flags[key] = !flags[key];
+    savePersisted();
+
+    document.querySelectorAll(`.flag-btn[data-flag="${qNum}"]`).forEach(btn => {
+      btn.classList.toggle("flagged", Boolean(flags[key]));
+    });
+    refreshProgressIndicators();
+  }
+
+  function syncQuestionUI(qNum, val, sourceEl) {
+    // Sync center MCQ/Part 1 buttons
+    document.querySelectorAll(`.opt-btn-abc[data-q="${qNum}"], .opt-btn-row[data-q="${qNum}"]`).forEach(b => {
+      b.classList.toggle("selected", b.dataset.val === val);
+    });
+    // Sync right answer-sheet pills
+    document.querySelectorAll(`.sheet-pill[data-q="${qNum}"]`).forEach(p => {
+      p.classList.toggle("selected", p.dataset.val === val);
+    });
+    // Sync Part 2 select
+    document.querySelectorAll(`.match-select[data-q="${qNum}"]`).forEach(sel => {
+      if (sel !== sourceEl) sel.value = val;
+    });
+    // Sync Part 4/5 text inputs
+    document.querySelectorAll(`.form-input[data-q="${qNum}"], .sheet-input[data-q="${qNum}"]`).forEach(inp => {
+      if (inp !== sourceEl) inp.value = val;
+    });
   }
 
   function refreshProgressIndicators() {
     const book = getCurrentBook();
     const test = getCurrentTest();
     const ans = getTestAnswers();
+    const flags = getTestFlags();
     const submitted = isTestSubmitted();
 
-    // Update sidebar part counts
-    PARTS_META.forEach(pm => {
-      let cnt = 0;
-      for (let q = pm.range[0]; q <= pm.range[1]; q++) {
-        if (ans[String(q)] && String(ans[String(q)]).trim() !== "") cnt++;
-      }
-      const pill = document.querySelector(`.part-count-pill[data-part-count="${pm.id}"]`);
-      if (pill) pill.textContent = `${cnt}/5`;
-    });
+    // Active part count in right sheet
+    const activeMeta = PARTS_META.find(p => p.id === state.partId) || PARTS_META[0];
+    let activePartCnt = 0;
+    for (let q = activeMeta.range[0]; q <= activeMeta.range[1]; q++) {
+      if (ans[String(q)] && String(ans[String(q)]).trim() !== "") activePartCnt++;
+    }
+    const sheetCntEl = document.getElementById("sheetPartCount");
+    if (sheetCntEl) sheetCntEl.textContent = `${activePartCnt}/5`;
 
     // Update 25-question mini grid
     for (let q = 1; q <= 25; q++) {
       const dot = document.querySelector(`.q-nav-dot[data-qnav="${q}"]`);
       if (!dot) continue;
-      dot.classList.remove("answered", "correct", "wrong");
+      dot.classList.remove("answered", "correct", "wrong", "flagged");
       const val = ans[String(q)];
       const hasVal = val && String(val).trim() !== "";
-      if (submitted) {
-        if (isAnswerCorrect(q, val, test.keys[String(q)])) {
-          dot.classList.add("correct");
-        } else {
-          dot.classList.add("wrong");
-        }
+      const isFlagged = Boolean(flags[String(q)]);
+
+      if (isFlagged) {
+        dot.classList.add("flagged");
+      } else if (submitted) {
+        dot.classList.add(isAnswerCorrect(q, val, test.keys[String(q)]) ? "correct" : "wrong");
       } else if (hasVal) {
         dot.classList.add("answered");
       }
     }
 
-    // Update test card subtitles without full re-render
+    // Update test card subtitle
     const { answered, correct, total } = computeTestScore(book, test);
     const activeCardSub = document.querySelector(`.test-card[data-test="${test.id}"] .test-card-sub`);
     if (activeCardSub) {
@@ -364,8 +560,13 @@
     if (totalAnsweredEl) totalAnsweredEl.textContent = `${answered}/25`;
   }
 
-  // Render Parts
-  function renderPart1(part, ans, keys, submitted) {
+  function renderFlagButton(qNum, flags) {
+    const isFlagged = Boolean(flags[String(qNum)]);
+    return `<button type="button" class="flag-btn ${isFlagged ? "flagged" : ""}" data-flag="${qNum}" title="Đánh dấu cờ vàng để kiểm tra lại">${FLAG_SVG}</button>`;
+  }
+
+  // Render Parts (Center Column)
+  function renderPart1(part, ans, keys, flags, submitted) {
     const ex = part.example;
     let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
 
@@ -391,6 +592,7 @@
         <div class="q-card ${cardCls}" id="question-${q.num}">
           <div class="q-head">
             <div class="q-title"><span class="q-num">${q.num}</span>${escapeHtml(q.question)}</div>
+            ${renderFlagButton(q.num, flags)}
           </div>
           ${q.img ? `<div class="q-img-wrap"><img src="${escapeHtml(q.img)}" alt="Question ${q.num}" class="zoomable-img" data-title="Question ${q.num} · ${escapeHtml(q.question)}" /></div>` : ""}
           <div class="opt-row-abc">
@@ -413,7 +615,7 @@
     return html;
   }
 
-  function renderPart2(part, ans, keys, submitted) {
+  function renderPart2(part, ans, keys, flags, submitted) {
     const ex = part.example;
     let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
 
@@ -427,7 +629,6 @@
     }
 
     html += `<div class="part2-grid">`;
-    // Left column: items 6-10
     html += `<div class="part2-col"><div class="part2-col-title">${escapeHtml(part.list_title_left || "ITEMS")}</div>`;
     for (const item of part.items) {
       const qStr = String(item.num);
@@ -443,16 +644,18 @@
             <strong>${escapeHtml(item.label)}</strong>
             ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Đúng" : `✗ Đáp án: ${escapeHtml(keyVal)}`}</div>` : ""}
           </div>
-          <select class="match-select" data-q="${item.num}" ${submitted ? "disabled" : ""}>
-            <option value="">-- Chọn A–H --</option>
-            ${part.options.map(opt => `<option value="${opt.letter}" ${userVal === opt.letter ? "selected" : ""}>${opt.letter} · ${escapeHtml(opt.label)}</option>`).join("")}
-          </select>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <select class="match-select" data-q="${item.num}" ${submitted ? "disabled" : ""}>
+              <option value="">-- Chọn A–H --</option>
+              ${part.options.map(opt => `<option value="${opt.letter}" ${userVal === opt.letter ? "selected" : ""}>${opt.letter} · ${escapeHtml(opt.label)}</option>`).join("")}
+            </select>
+            ${renderFlagButton(item.num, flags)}
+          </div>
         </div>
       `;
     }
     html += `</div>`;
 
-    // Right column: options A-H
     html += `<div class="part2-col"><div class="part2-col-title">${escapeHtml(part.list_title_right || "OPTIONS")}</div>`;
     for (const opt of part.options) {
       html += `
@@ -466,7 +669,7 @@
     return html;
   }
 
-  function renderPart3(part, ans, keys, submitted) {
+  function renderPart3(part, ans, keys, flags, submitted) {
     const ex = part.example;
     let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
 
@@ -499,6 +702,7 @@
         <div class="q-card ${cardCls}" id="question-${q.num}">
           <div class="q-head">
             <div class="q-title"><span class="q-num">${q.num}</span>${escapeHtml(q.question)}</div>
+            ${renderFlagButton(q.num, flags)}
           </div>
           <div class="opt-col-list">
             ${["A", "B", "C"].map(letter => {
@@ -525,7 +729,7 @@
     return html;
   }
 
-  function renderPartForm(part, ans, keys, submitted) {
+  function renderPartForm(part, ans, keys, flags, submitted) {
     let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
     html += `<div class="form-paper">`;
     if (part.form_title) {
@@ -566,6 +770,7 @@
                   ${submitted ? "readonly" : ""}
                 />
                 ${row.suffix ? `<span>${escapeHtml(row.suffix)}</span>` : ""}
+                ${renderFlagButton(row.num, flags)}
               </div>
               ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Chính xác" : `✗ Đáp án: ${escapeHtml(keyVal)}`}</div>` : ""}
             </div>
@@ -577,77 +782,141 @@
     return html;
   }
 
+  // Right-hand "Bài làm của bạn" panel (matching screenshot)
+  function renderRightAnswerSheet(activePartMeta, ans, flags, keys, submitted, answeredTotal) {
+    let activePartCnt = 0;
+    for (let q = activePartMeta.range[0]; q <= activePartMeta.range[1]; q++) {
+      if (ans[String(q)] && String(ans[String(q)]).trim() !== "") activePartCnt++;
+    }
+
+    let rowsHtml = "";
+    for (let q = activePartMeta.range[0]; q <= activePartMeta.range[1]; q++) {
+      const qStr = String(q);
+      const userVal = ans[qStr] || "";
+      const keyVal = keys[qStr] || "";
+
+      if (state.partId === "part1" || state.partId === "part3") {
+        rowsHtml += `
+          <div class="sheet-row">
+            <span class="sheet-row-num">${q}</span>
+            <div class="sheet-pills">
+              ${["A", "B", "C"].map(letter => {
+                let cls = "";
+                if (submitted) {
+                  if (letter === keyVal) cls = "ans-right";
+                  else if (letter === userVal && letter !== keyVal) cls = "ans-wrong";
+                } else if (userVal === letter) {
+                  cls = "selected";
+                }
+                return `<button type="button" class="sheet-pill ${cls}" data-q="${q}" data-val="${letter}">${letter}</button>`;
+              }).join("")}
+            </div>
+            ${renderFlagButton(q, flags)}
+          </div>
+        `;
+      } else if (state.partId === "part2") {
+        rowsHtml += `
+          <div class="sheet-row">
+            <span class="sheet-row-num">${q}</span>
+            <div class="sheet-pills">
+              ${["A", "B", "C", "D", "E", "F", "G", "H"].map(letter => {
+                let cls = "";
+                if (submitted) {
+                  if (letter === keyVal) cls = "ans-right";
+                  else if (letter === userVal && letter !== keyVal) cls = "ans-wrong";
+                } else if (userVal === letter) {
+                  cls = "selected";
+                }
+                return `<button type="button" class="sheet-pill ${cls}" data-q="${q}" data-val="${letter}">${letter}</button>`;
+              }).join("")}
+            </div>
+            ${renderFlagButton(q, flags)}
+          </div>
+        `;
+      } else {
+        rowsHtml += `
+          <div class="sheet-row">
+            <span class="sheet-row-num">${q}</span>
+            <input type="text" class="sheet-input" data-q="${q}" value="${escapeHtml(userVal)}" placeholder="Câu ${q}..." ${submitted ? "readonly" : ""} />
+            ${renderFlagButton(q, flags)}
+          </div>
+        `;
+      }
+    }
+
+    const partIdx = PARTS_META.findIndex(p => p.id === state.partId);
+    const isLastPart = partIdx === PARTS_META.length - 1;
+
+    return `
+      <aside class="answer-sheet-card">
+        <div class="sheet-header">
+          <span class="sheet-title">Bài làm của bạn</span>
+          <span class="sheet-count" id="sheetPartCount">${activePartCnt}/5</span>
+        </div>
+
+        <div class="sheet-rows">${rowsHtml}</div>
+
+        <button class="btn-primary" id="btnSubmitPart" type="button" style="width:100%;">
+          ${submitted ? "Đã nộp bài" : (isLastPart ? "Nộp bài & Chấm điểm" : "Gửi bài Part này")}
+        </button>
+
+        <div class="q-nav-box">
+          <div class="q-nav-title">
+            <span>TIẾN ĐỘ 25 CÂU</span>
+            <span id="qNavAnsweredCount">${answeredTotal}/25</span>
+          </div>
+          <div class="q-nav-grid">
+            ${Array.from({ length: 25 }, (_, i) => {
+              const q = i + 1;
+              const u = ans[String(q)];
+              const isFlagged = Boolean(flags[String(q)]);
+              let cls = "";
+              if (isFlagged) cls = "flagged";
+              else if (submitted) cls = isAnswerCorrect(q, u, keys[String(q)]) ? "correct" : "wrong";
+              else if (u && String(u).trim() !== "") cls = "answered";
+              return `<button type="button" class="q-nav-dot ${cls}" data-qnav="${q}">${q}</button>`;
+            }).join("")}
+          </div>
+        </div>
+
+        <p class="practice-hint" style="margin-top:10px;">
+          Nhấn icon cờ vàng để đánh dấu câu cần kiểm tra lại (ô số sẽ chuyển màu vàng).
+        </p>
+      </aside>
+    `;
+  }
+
   function renderPracticeWorkspace() {
     const book = getCurrentBook();
     const test = getCurrentTest();
     const ans = getTestAnswers();
+    const flags = getTestFlags();
     const submitted = isTestSubmitted();
-    const { answered, correct, total } = computeTestScore(book, test);
+    const { answered } = computeTestScore(book, test);
 
     const activePartMeta = PARTS_META.find(p => p.id === state.partId) || PARTS_META[0];
     const partIdx = PARTS_META.findIndex(p => p.id === state.partId);
     const partData = test.paper2[state.partId];
 
     let partHtml = "";
-    if (state.partId === "part1") partHtml = renderPart1(partData, ans, test.keys, submitted);
-    else if (state.partId === "part2") partHtml = renderPart2(partData, ans, test.keys, submitted);
-    else if (state.partId === "part3") partHtml = renderPart3(partData, ans, test.keys, submitted);
-    else partHtml = renderPartForm(partData, ans, test.keys, submitted);
-
-    const scoreBannerHtml = submitted ? `
-      <div class="score-banner">
-        <div>
-          <div class="score-main">Kết quả: ${correct} / ${total} câu đúng (${Math.round((correct / total) * 100)}%)</div>
-          <div class="score-sub">Bạn đã hoàn thành ${book.title} · ${test.title}. Xem lại từng câu bên dưới hoặc chuyển sang tab Đáp án &amp; Bảng điểm.</div>
-        </div>
-        <button class="btn-outline" id="btnViewKeyFromBanner" type="button">Xem bảng đáp án</button>
-      </div>
-    ` : "";
+    if (state.partId === "part1") partHtml = renderPart1(partData, ans, test.keys, flags, submitted);
+    else if (state.partId === "part2") partHtml = renderPart2(partData, ans, test.keys, flags, submitted);
+    else if (state.partId === "part3") partHtml = renderPart3(partData, ans, test.keys, flags, submitted);
+    else partHtml = renderPartForm(partData, ans, test.keys, flags, submitted);
 
     const sidebarHtml = `
       <aside class="sidebar-card">
-        <div class="sidebar-heading">CÁC PHẦN (PARTS)</div>
+        <div class="sidebar-heading">CHỌN PHẦN</div>
         <div class="part-list">
-          ${PARTS_META.map(pm => {
-            let cnt = 0;
-            for (let q = pm.range[0]; q <= pm.range[1]; q++) {
-              if (ans[String(q)] && String(ans[String(q)]).trim() !== "") cnt++;
-            }
-            return `
-              <button class="part-item ${pm.id === state.partId ? "active" : ""}" data-part="${pm.id}">
-                <div class="part-item-top">
-                  <span>${pm.label}</span>
-                  <span class="part-count-pill" data-part-count="${pm.id}">${cnt}/5</span>
-                </div>
-                <span class="part-item-sub">${pm.sub}</span>
-              </button>
-            `;
-          }).join("")}
+          ${PARTS_META.map(pm => `
+            <button class="part-item ${pm.id === state.partId ? "active" : ""}" data-part="${pm.id}">
+              <span>${pm.label} · ${pm.range[0]}–${pm.range[1]}</span>
+              <span class="part-item-sub">${pm.sub.split("·")[1]?.trim() || ""}</span>
+            </button>
+          `).join("")}
         </div>
-
-        <div class="q-nav-box">
-          <div class="q-nav-title">
-            <span>TIẾN ĐỘ 25 CÂU</span>
-            <span id="qNavAnsweredCount">${answered}/25</span>
-          </div>
-          <div class="q-nav-grid">
-            ${Array.from({ length: 25 }, (_, i) => {
-              const q = i + 1;
-              const u = ans[String(q)];
-              let cls = "";
-              if (submitted) {
-                cls = isAnswerCorrect(q, u, test.keys[String(q)]) ? "correct" : "wrong";
-              } else if (u && String(u).trim() !== "") {
-                cls = "answered";
-              }
-              return `<button type="button" class="q-nav-dot ${cls}" data-qnav="${q}">${q}</button>`;
-            }).join("")}
-          </div>
-        </div>
-
         <div class="sidebar-note">
-          ${escapeHtml(test.paper2.time || "(approximately 30 minutes)")}<br />
-          Bài làm được tự động lưu trên trình duyệt của bạn.
+          Chọn từng phần bên trên để xem câu hỏi và ghi đáp án. Bài làm được lưu tự động trên trình duyệt.
         </div>
       </aside>
     `;
@@ -655,24 +924,26 @@
     const viewerHtml = `
       <div class="viewer-card">
         <div class="viewer-header">
-          <span class="viewer-title">${escapeHtml(test.paper2.title)} · ${activePartMeta.label.toUpperCase()}</span>
+          <span class="viewer-title">${escapeHtml(book.title)} · ${escapeHtml(test.title)} · ${activePartMeta.label}</span>
           <span class="viewer-title">${activePartMeta.sub}</span>
         </div>
         <div class="part-body">
-          ${scoreBannerHtml}
           ${partHtml}
           <div class="part-footer-nav">
-            <button class="btn-outline" id="btnPrevPart" type="button" ${partIdx === 0 ? "disabled" : ""}>← Part trước</button>
-            <button class="btn-primary" id="btnNextPart" type="button" ${partIdx === PARTS_META.length - 1 ? "disabled" : ""}>Part tiếp theo →</button>
+            <button class="btn-outline" id="btnPrevPart" type="button" ${partIdx === 0 ? "disabled" : ""}>← Phần trước</button>
+            <button class="btn-primary" id="btnNextPart" type="button" ${partIdx === PARTS_META.length - 1 ? "disabled" : ""}>Phần tiếp →</button>
           </div>
         </div>
       </div>
     `;
 
+    const rightSheetHtml = renderRightAnswerSheet(activePartMeta, ans, flags, test.keys, submitted, answered);
+
     document.getElementById("mainContent").innerHTML = `
-      <div class="listening-workspace">
+      <div class="listening-workspace-3col">
         ${sidebarHtml}
         ${viewerHtml}
+        ${rightSheetHtml}
       </div>
     `;
 
@@ -706,6 +977,16 @@
       `;
     }).join("");
 
+    const keyImgSection = test.keyImg ? `
+      <div class="test-key-img-card">
+        <h3 class="section-heading" style="margin:0 0 4px;">Test Key mẫu gốc (${escapeHtml(book.title)} · ${escapeHtml(test.title)})</h3>
+        <p style="font-size:13px;color:var(--text-muted);margin:0;">Trang đáp án chính thức trích xuất từ sách Cambridge KET gốc (nhấn vào ảnh để phóng to).</p>
+        <div class="test-key-img-wrap">
+          <img src="${escapeHtml(test.keyImg)}" alt="Test Key ${escapeHtml(test.title)}" class="zoomable-img" data-title="Test Key gốc · ${escapeHtml(book.title)} · ${escapeHtml(test.title)}" />
+        </div>
+      </div>
+    ` : "";
+
     document.getElementById("mainContent").innerHTML = `
       <div class="guide-card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
@@ -731,6 +1012,7 @@
             ${rowsHtml}
           </tbody>
         </table>
+        ${keyImgSection}
       </div>
     `;
 
@@ -738,6 +1020,24 @@
       state.mode = "practice";
       renderAll();
     });
+
+    document.querySelectorAll(".zoomable-img").forEach(img => {
+      img.addEventListener("click", () => {
+        document.getElementById("zoomTitle").textContent = img.dataset.title || "Test Key gốc";
+        document.getElementById("zoomImg").src = img.src;
+        document.getElementById("zoomModal").classList.add("open");
+      });
+    });
+  }
+
+  function submitCurrentTest() {
+    clearInterval(timerInterval);
+    state.timerRunning = false;
+    state.submitted[testKey()] = true;
+    state.resultTableOpen = true;
+    savePersisted();
+    renderAll();
+    window.scrollTo({ top: 380, behavior: "smooth" });
   }
 
   function bindWorkspaceEvents() {
@@ -776,7 +1076,7 @@
         state.partId = PARTS_META[partIdx - 1].id;
         updateAudioBar();
         renderPracticeWorkspace();
-        window.scrollTo({ top: 320, behavior: "smooth" });
+        window.scrollTo({ top: 360, behavior: "smooth" });
       });
     }
     if (nextBtn && partIdx < PARTS_META.length - 1) {
@@ -784,18 +1084,31 @@
         state.partId = PARTS_META[partIdx + 1].id;
         updateAudioBar();
         renderPracticeWorkspace();
-        window.scrollTo({ top: 320, behavior: "smooth" });
+        window.scrollTo({ top: 360, behavior: "smooth" });
       });
     }
 
-    // Banner button
-    const viewKeyBtn = document.getElementById("btnViewKeyFromBanner");
-    if (viewKeyBtn) {
-      viewKeyBtn.addEventListener("click", () => {
-        state.mode = "answerkey";
-        renderAll();
+    // Right-panel submit part / submit test
+    const submitPartBtn = document.getElementById("btnSubmitPart");
+    if (submitPartBtn) {
+      submitPartBtn.addEventListener("click", () => {
+        if (submitted) return;
+        if (partIdx < PARTS_META.length - 1) {
+          state.partId = PARTS_META[partIdx + 1].id;
+          updateAudioBar();
+          renderPracticeWorkspace();
+        } else {
+          submitCurrentTest();
+        }
       });
     }
+
+    // Yellow flag toggles
+    document.querySelectorAll(".flag-btn[data-flag]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        toggleFlag(btn.dataset.flag);
+      });
+    });
 
     // Zoomable images
     document.querySelectorAll(".zoomable-img").forEach(img => {
@@ -808,38 +1121,30 @@
 
     if (submitted) return;
 
-    // Part 1 & Part 3 buttons
-    document.querySelectorAll(".opt-btn-abc, .opt-btn-row[data-q]").forEach(btn => {
+    // Part 1 & Part 3 center buttons + right-sheet pills (Part 1, 2, 3)
+    document.querySelectorAll(".opt-btn-abc[data-q], .opt-btn-row[data-q], .sheet-pill[data-q]").forEach(btn => {
       btn.addEventListener("click", () => {
-        const q = btn.dataset.q;
-        const val = btn.dataset.val;
-        setAnswer(q, val);
-        // Update sibling buttons in same question
-        const card = btn.closest(".q-card");
-        if (card) {
-          card.querySelectorAll("[data-q]").forEach(b => {
-            b.classList.toggle("selected", b.dataset.val === val);
-          });
-        }
+        setAnswer(btn.dataset.q, btn.dataset.val, btn);
       });
     });
 
     // Part 2 select
     document.querySelectorAll(".match-select").forEach(sel => {
       sel.addEventListener("change", () => {
-        setAnswer(sel.dataset.q, sel.value);
+        setAnswer(sel.dataset.q, sel.value, sel);
       });
     });
 
-    // Part 4 & 5 text inputs
-    document.querySelectorAll(".form-input[data-q]").forEach(inp => {
+    // Part 4 & 5 text inputs (center + right-sheet)
+    document.querySelectorAll(".form-input[data-q], .sheet-input[data-q]").forEach(inp => {
       inp.addEventListener("input", () => {
-        setAnswer(inp.dataset.q, inp.value);
+        setAnswer(inp.dataset.q, inp.value, inp);
       });
     });
   }
 
   function renderMainContent() {
+    renderResultSummaryCard();
     if (state.mode === "answerkey") {
       renderAnswerKeyView();
     } else {
@@ -856,7 +1161,6 @@
     renderMainContent();
   }
 
-  // Global bindings
   function initGlobalEvents() {
     document.querySelectorAll("#modePills .mode-pill").forEach(pill => {
       pill.addEventListener("click", () => {
@@ -868,40 +1172,88 @@
 
     document.getElementById("btnResetTest").addEventListener("click", () => {
       const k = testKey();
+      const test = getCurrentTest();
       delete state.answers[k];
+      delete state.flagged[k];
       delete state.submitted[k];
+
+      // Allow re-listening when resetting the test
+      if (test.audio.mode === "single") {
+        delete state.playedAudios[test.audio.src];
+      } else {
+        Object.values(test.audio.tracks).forEach(src => delete state.playedAudios[src]);
+      }
+
+      const audioEl = document.getElementById("audioPlayer");
+      audioEl.pause();
+      audioEl.currentTime = 0;
+      lastValidAudioTime = 0;
+
       resetTimer();
       savePersisted();
       renderAll();
     });
 
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
+    document.getElementById("btnFinishTest").addEventListener("click", submitCurrentTest);
 
-    document.getElementById("btnFinishTest").addEventListener("click", () => {
-      clearInterval(timerInterval);
-      state.timerRunning = false;
-      state.submitted[testKey()] = true;
-      savePersisted();
-      renderAll();
-    });
-
-    // Audio controls
+    // Custom audio controls
     const audioEl = document.getElementById("audioPlayer");
+
+    document.getElementById("btnAudioPlay").addEventListener("click", () => {
+      const submitted = isTestSubmitted();
+      if (!submitted && state.playedAudios[currentAudioSrc]) return;
+      if (audioEl.paused) {
+        audioEl.play().catch(() => {});
+      } else {
+        audioEl.pause();
+      }
+    });
+
     document.getElementById("btnSeekBack").addEventListener("click", () => {
-      if (!isNaN(audioEl.duration)) {
-        audioEl.currentTime = Math.max(0, audioEl.currentTime - 10);
-      }
+      if (!isTestSubmitted() || isNaN(audioEl.duration)) return;
+      audioEl.currentTime = Math.max(0, audioEl.currentTime - 10);
     });
+
     document.getElementById("btnSeekFwd").addEventListener("click", () => {
-      if (!isNaN(audioEl.duration)) {
-        audioEl.currentTime = Math.min(audioEl.duration, audioEl.currentTime + 10);
+      if (!isTestSubmitted() || isNaN(audioEl.duration)) return;
+      audioEl.currentTime = Math.min(audioEl.duration, audioEl.currentTime + 10);
+    });
+
+    document.getElementById("audioProgressWrap").addEventListener("click", (e) => {
+      if (!isTestSubmitted() || !audioEl.duration) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      audioEl.currentTime = ratio * audioEl.duration;
+    });
+
+    audioEl.addEventListener("timeupdate", () => {
+      if (!audioEl.seeking) {
+        lastValidAudioTime = audioEl.currentTime;
+      }
+      updateAudioControlsUI();
+    });
+
+    audioEl.addEventListener("seeking", () => {
+      if (!isTestSubmitted() && Math.abs(audioEl.currentTime - lastValidAudioTime) > 1.5) {
+        audioEl.currentTime = lastValidAudioTime;
       }
     });
-    audioEl.addEventListener("contextmenu", (e) => e.preventDefault());
-    audioEl.addEventListener("ratechange", () => {
-      if (audioEl.playbackRate !== 1) {
-        audioEl.playbackRate = 1;
+
+    audioEl.addEventListener("play", updateAudioControlsUI);
+    audioEl.addEventListener("pause", updateAudioControlsUI);
+    audioEl.addEventListener("loadedmetadata", updateAudioControlsUI);
+
+    audioEl.addEventListener("ended", () => {
+      if (!isTestSubmitted()) {
+        state.playedAudios[currentAudioSrc] = true;
+        savePersisted();
       }
+      updateAudioControlsUI();
+    });
+
+    audioEl.addEventListener("ratechange", () => {
+      if (audioEl.playbackRate !== 1) audioEl.playbackRate = 1;
     });
 
     // Zoom modal

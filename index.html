@@ -23,6 +23,12 @@
     </div>
   </header>
 
+  <!-- Floating Fixed Timer (top-right) -->
+  <div class="floating-timer is-green" id="floatingTimer" aria-live="polite">
+    <span class="floating-timer-label">THỜI GIAN CÒN LẠI</span>
+    <span class="floating-timer-clock" id="floatingTimerClock">00:30:00</span>
+  </div>
+
   <main class="container">
     <!-- Hero -->
     <section class="hero">
@@ -38,7 +44,7 @@
         <div class="hero-note-title">Giữ nguyên bản gốc</div>
         <div class="hero-note-desc">
           Đầy đủ 16 đề Listening (400 câu) từ CUP 1 đến CUP 4<br />
-          Nghe audio gốc · Tự chấm điểm &amp; xem đáp án
+          Nghe audio gốc · Tự chấm điểm &amp; xem Test Key
         </div>
       </aside>
     </section>
@@ -53,24 +59,24 @@
     <!-- Mode Pills + Reset -->
     <section class="mode-row">
       <div class="mode-pills" id="modePills">
-        <button class="mode-pill active" data-mode="practice">Làm bài Listening</button>
+        <button class="mode-pill active" data-mode="practice">Listening</button>
         <button class="mode-pill" data-mode="answerkey">Đáp án &amp; Bảng điểm</button>
       </div>
       <button class="btn-outline" id="btnResetTest">Làm lại đề này</button>
     </section>
 
     <!-- Timer Bar -->
-    <section class="timer-bar">
+    <section class="timer-bar" id="timerBar">
       <div class="timer-left">
         <div>
           <span class="timer-label">THỜI GIAN CÒN LẠI</span>
-          <span class="timer-clock" id="timerClock">00:30:00</span>
+          <span class="timer-clock is-green" id="timerClock">00:30:00</span>
         </div>
         <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)</span>
       </div>
       <div class="timer-actions">
         <button class="btn-outline" id="btnTimerToggle">Bắt đầu luyện</button>
-        <button class="btn-primary" id="btnFinishTest">Nộp bài &amp; Chấm điểm</button>
+        <button class="btn-primary" id="btnFinishTest">Gửi toàn bộ bài</button>
       </div>
     </section>
 
@@ -80,17 +86,30 @@
         <span class="audio-badge" id="audioBadge">AUDIO GỐC</span>
         <div>
           <div class="audio-title" id="audioTitle">KET – CUP 1 · Test 1</div>
-          <div class="audio-sub" id="audioSub">Full Paper 2 Listening</div>
+          <div class="audio-sub" id="audioSub">Nghe 1 lần · Không tua khi làm bài</div>
         </div>
       </div>
-      <div class="audio-controls-wrap">
-        <audio id="audioPlayer" controls controlsList="nodownload noplaybackrate" disablePictureInPicture preload="metadata"></audio>
-        <div class="audio-extra-btns">
-          <button class="tool-btn" id="btnSeekBack" type="button" title="Lùi 10 giây">-10s</button>
-          <button class="tool-btn" id="btnSeekFwd" type="button" title="Tua 10 giây">+10s</button>
+
+      <audio id="audioPlayer" preload="metadata" style="display:none;"></audio>
+
+      <div class="custom-audio-controls">
+        <button class="btn-primary audio-play-btn" id="btnAudioPlay" type="button">▶ Phát Audio</button>
+        <button class="tool-btn" id="btnSeekBack" type="button" title="Lùi 10 giây" style="display:none;">-10s</button>
+        <button class="tool-btn" id="btnSeekFwd" type="button" title="Tua 10 giây" style="display:none;">+10s</button>
+
+        <div class="audio-progress-wrap" id="audioProgressWrap" title="Thanh tiến trình audio">
+          <div class="audio-progress-bar">
+            <div class="audio-progress-fill" id="audioProgressFill"></div>
+          </div>
         </div>
+
+        <span class="audio-time" id="audioTimeText">00:00 / 00:00</span>
+        <span class="audio-lock-tag" id="audioLockTag">🔒 Nghe 1 lần</span>
       </div>
     </section>
+
+    <!-- Inline Result Summary Card (shown after submission) -->
+    <section id="resultSummaryContainer"></section>
 
     <!-- Main Content Area -->
     <section id="mainContent"></section>
