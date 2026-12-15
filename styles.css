@@ -955,52 +955,70 @@ button {
   grid-template-columns: repeat(4, 1fr);
 }
 
-/* Sticky Full-Width Timer Strip inside Topbar */
-.sticky-timer-strip {
+/* Sticky Rounded Timer Card inside Topbar (matching reference screenshot) */
+.sticky-timer-wrap {
   width: 100%;
+  background: var(--bg);
+  padding: 8px 24px;
   border-top: 1px solid var(--border);
-  padding: 6px 24px;
+}
+
+.sticky-timer-strip {
+  max-width: 1320px;
+  margin: 0 auto;
+  border-radius: var(--radius-lg);
+  border: 1.5px solid #2f6b4f;
+  padding: 10px 20px 12px;
+  text-align: center;
   transition: all 0.2s ease;
 }
 
-.sticky-timer-inner {
-  max-width: 1320px;
-  margin: 0 auto;
+.sticky-timer-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 2px;
 }
 
 .floating-timer-label {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  color: #1b4d3e;
+}
+
+.floating-timer-sub {
+  font-size: 11.5px;
   color: var(--text-muted);
 }
 
 .floating-timer-clock {
-  font-size: 20px;
+  font-size: 38px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
 }
 
 .sticky-timer-strip.is-green {
-  background: #f3faf6;
+  background: #eff7f2;
+  border-color: #2f6b4f;
 }
 
+.sticky-timer-strip.is-green .floating-timer-label,
 .sticky-timer-strip.is-green .floating-timer-clock,
 .timer-clock.is-green {
-  color: #1b6b45;
+  color: #1b4332;
 }
 
 .sticky-timer-strip.is-red {
   background: #fdf2f2;
+  border-color: var(--danger);
   animation: pulse 1.2s infinite;
 }
 
+.sticky-timer-strip.is-red .floating-timer-label,
 .sticky-timer-strip.is-red .floating-timer-clock,
 .timer-clock.is-red {
   color: var(--danger);
@@ -1008,7 +1026,7 @@ button {
 
 .sidebar-card,
 .answer-sheet-card {
-  top: 110px;
+  top: 162px;
 }
 
 /* Custom Audio Player Bar */
@@ -1919,11 +1937,14 @@ button {
     padding: 0 14px;
     height: 50px;
   }
-  .sticky-timer-strip {
+  .sticky-timer-wrap {
     padding: 6px 14px;
   }
+  .sticky-timer-strip {
+    padding: 8px 12px 10px;
+  }
   .floating-timer-clock {
-    font-size: 18px;
+    font-size: 28px;
   }
   .container {
     padding: 18px 14px 36px;
