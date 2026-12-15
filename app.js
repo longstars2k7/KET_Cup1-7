@@ -19,7 +19,6 @@
     timerSeconds: DEFAULT_TIMER_SEC,
     timerRunning: false,
     timerFinished: false,
-    playbackRate: 1,
     answers: {},   // { "ket1_t1": { "1": "B", ... } }
     submitted: {}  // { "ket1_t1": true }
   };
@@ -40,7 +39,6 @@
       if (saved.testId) state.testId = saved.testId;
       if (saved.answers) state.answers = saved.answers;
       if (saved.submitted) state.submitted = saved.submitted;
-      if (saved.playbackRate) state.playbackRate = saved.playbackRate;
     } catch (e) {
       // ignore storage errors
     }
@@ -52,8 +50,7 @@
         bookId: state.bookId,
         testId: state.testId,
         answers: state.answers,
-        submitted: state.submitted,
-        playbackRate: state.playbackRate
+        submitted: state.submitted
       }));
       const el = document.getElementById("saveStatusText");
       if (el) {
@@ -217,7 +214,6 @@
     const badge = document.getElementById("audioBadge");
     const title = document.getElementById("audioTitle");
     const sub = document.getElementById("audioSub");
-    const speedSelect = document.getElementById("speedSelect");
 
     let targetSrc = "";
     if (test.audio.mode === "single") {
@@ -239,8 +235,8 @@
       currentAudioSrc = targetSrc;
       audioEl.src = targetSrc;
     }
-    audioEl.playbackRate = Number(state.playbackRate) || 1;
-    speedSelect.value = String(state.playbackRate);
+    audioEl.defaultPlaybackRate = 1;
+    audioEl.playbackRate = 1;
   }
 
   // Render Books & Tests
@@ -901,10 +897,11 @@
         audioEl.currentTime = Math.min(audioEl.duration, audioEl.currentTime + 10);
       }
     });
-    document.getElementById("speedSelect").addEventListener("change", (e) => {
-      state.playbackRate = Number(e.target.value) || 1;
-      audioEl.playbackRate = state.playbackRate;
-      savePersisted();
+    audioEl.addEventListener("contextmenu", (e) => e.preventDefault());
+    audioEl.addEventListener("ratechange", () => {
+      if (audioEl.playbackRate !== 1) {
+        audioEl.playbackRate = 1;
+      }
     });
 
     // Zoom modal
