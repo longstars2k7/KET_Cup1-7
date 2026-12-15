@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>KET · CUP 1–7 — Ôn luyện Speaking</title>
+  <title>KET · CUP 1–4 — Ôn luyện Listening</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600;6..72,700&display=swap" rel="stylesheet" />
@@ -13,7 +13,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-group">
-        <div class="brand-logo">KET<span>/ CUP 1–7</span></div>
+        <div class="brand-logo">KET<span>/ CUP 1–4</span></div>
         <span class="badge-original">ĐỀ GỐC NGUYÊN BẢN</span>
       </div>
       <div class="save-status">
@@ -27,24 +27,24 @@
     <!-- Hero -->
     <section class="hero">
       <div>
-        <div class="hero-eyebrow">CAMBRIDGE KEY ENGLISH TEST · CUP 1–7</div>
+        <div class="hero-eyebrow">CAMBRIDGE KEY ENGLISH TEST · CUP 1–4</div>
         <h1 class="hero-title">Ôn luyện theo sách.<br />Từng phần, từng đề.</h1>
         <p class="hero-subtitle">
-          Nội dung đề Speaking hiển thị bằng ảnh trang gốc từ PDF<br />
-          Paper 3 · Speaking (Part 1 &amp; Part 2)
+          Nội dung đề Listening nguyên bản từ Cambridge KET 1–4<br />
+          Paper 2 · Listening (Part 1 – Part 5 · 25 câu/đề)
         </p>
       </div>
       <aside class="hero-note">
         <div class="hero-note-title">Giữ nguyên bản gốc</div>
         <div class="hero-note-desc">
-          Không sửa hoặc thêm chữ vào đề<br />
-          Đầy đủ 28 đề Speaking từ CUP 1 đến CUP 7
+          Đầy đủ 16 đề Listening (400 câu) từ CUP 1 đến CUP 4<br />
+          Nghe audio gốc · Tự chấm điểm &amp; xem đáp án
         </div>
       </aside>
     </section>
 
-    <!-- 7 Books -->
-    <section class="book-grid" id="bookGrid" aria-label="Chọn bộ sách KET"></section>
+    <!-- 4 Books -->
+    <section class="book-grid listening-book-grid" id="bookGrid" aria-label="Chọn bộ sách KET"></section>
 
     <!-- Current Book Title & 4 Tests -->
     <h2 class="section-heading" id="currentBookHeading">KET – CUP 1</h2>
@@ -53,9 +53,8 @@
     <!-- Mode Pills + Reset -->
     <section class="mode-row">
       <div class="mode-pills" id="modePills">
-        <button class="mode-pill active" data-mode="practice">Speaking</button>
-        <button class="mode-pill" data-mode="guide">Gợi ý &amp; Đáp án mẫu</button>
-        <button class="mode-pill" data-mode="allpages">Tất cả trang gốc</button>
+        <button class="mode-pill active" data-mode="practice">Làm bài Listening</button>
+        <button class="mode-pill" data-mode="answerkey">Đáp án &amp; Bảng điểm</button>
       </div>
       <button class="btn-outline" id="btnResetTest">Làm lại đề này</button>
     </section>
@@ -65,13 +64,37 @@
       <div class="timer-left">
         <div>
           <span class="timer-label">THỜI GIAN CÒN LẠI</span>
-          <span class="timer-clock" id="timerClock">00:10:00</span>
+          <span class="timer-clock" id="timerClock">00:30:00</span>
         </div>
-        <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 10 phút (Part 1: 5–6 phút, Part 2: 3–4 phút)</span>
+        <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)</span>
       </div>
       <div class="timer-actions">
         <button class="btn-outline" id="btnTimerToggle">Bắt đầu luyện</button>
-        <button class="btn-primary" id="btnFinishTest">Hoàn thành bài</button>
+        <button class="btn-primary" id="btnFinishTest">Nộp bài &amp; Chấm điểm</button>
+      </div>
+    </section>
+
+    <!-- Audio Player Bar -->
+    <section class="audio-bar" id="audioBar" aria-label="Trình phát Audio">
+      <div class="audio-info">
+        <span class="audio-badge" id="audioBadge">AUDIO GỐC</span>
+        <div>
+          <div class="audio-title" id="audioTitle">KET – CUP 1 · Test 1</div>
+          <div class="audio-sub" id="audioSub">Full Paper 2 Listening</div>
+        </div>
+      </div>
+      <div class="audio-controls-wrap">
+        <audio id="audioPlayer" controls preload="metadata"></audio>
+        <div class="audio-extra-btns">
+          <button class="tool-btn" id="btnSeekBack" type="button" title="Lùi 10 giây">-10s</button>
+          <button class="tool-btn" id="btnSeekFwd" type="button" title="Tua 10 giây">+10s</button>
+          <select class="speed-select" id="speedSelect" aria-label="Tốc độ phát">
+            <option value="0.85">0.85x</option>
+            <option value="1" selected>1.0x</option>
+            <option value="1.15">1.15x</option>
+            <option value="1.25">1.25x</option>
+          </select>
+        </div>
       </div>
     </section>
 
@@ -80,24 +103,24 @@
   </main>
 
   <footer class="footer">
-    <span id="footerBook">KET · CUP 1–7</span>
-    <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–7 · Ghi chú tự lưu trên thiết bị</span>
+    <span id="footerBook">KET · CUP 1–4</span>
+    <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–4 · Bài làm tự lưu trên thiết bị</span>
   </footer>
 
   <!-- Zoom Modal -->
-  <div class="modal-backdrop" id="zoomModal" role="dialog" aria-modal="true" aria-label="Phóng to trang đề">
+  <div class="modal-backdrop" id="zoomModal" role="dialog" aria-modal="true" aria-label="Phóng to hình đề">
     <div class="modal-content">
       <div class="modal-head">
-        <strong id="zoomTitle">Trang gốc</strong>
+        <strong id="zoomTitle">Hình gốc</strong>
         <button class="btn-outline" id="btnCloseZoom">Đóng</button>
       </div>
       <div class="modal-body">
-        <img id="zoomImg" src="" alt="Trang đề phóng to" />
+        <img id="zoomImg" src="" alt="Hình đề phóng to" />
       </div>
     </div>
   </div>
 
-  <script src="data/speaking_data.js"></script>
+  <script src="data/listening_data.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

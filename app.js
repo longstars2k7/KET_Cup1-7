@@ -1,39 +1,46 @@
 (function () {
-  const DATA = window.KET_SPEAKING_DATA;
-  const STORAGE_KEY = "ket_speaking_state_v1";
+  const DATA = window.KET_LISTENING_DATA;
+  const STORAGE_KEY = "ket_listening_state_v1";
+  const DEFAULT_TIMER_SEC = 1800; // 30 minutes
+
+  const PARTS_META = [
+    { id: "part1", label: "Part 1", sub: "Questions 1–5 · Tranh", range: [1, 5] },
+    { id: "part2", label: "Part 2", sub: "Questions 6–10 · Nối A–H", range: [6, 10] },
+    { id: "part3", label: "Part 3", sub: "Questions 11–15 · Trắc nghiệm", range: [11, 15] },
+    { id: "part4", label: "Part 4", sub: "Questions 16–20 · Điền từ", range: [16, 20] },
+    { id: "part5", label: "Part 5", sub: "Questions 21–25 · Điền từ", range: [21, 25] }
+  ];
 
   const state = {
     bookId: "ket1",
     testId: "t1",
-    mode: "practice", // practice | guide | allpages
-    partId: "part1",  // part1 | task1 | task2 | frames
-    activePageIdx: 0,
-    role: "B",        // A (Answer) | B (Ask)
-    drawTool: "select", // select | underline | highlight | pen | eraser
-    timerSeconds: 600,
+    mode: "practice", // practice | answerkey
+    partId: "part1",
+    timerSeconds: DEFAULT_TIMER_SEC,
     timerRunning: false,
     timerFinished: false,
-    notes: {},
-    completedParts: {},
-    drawings: {} // key -> dataURL
+    playbackRate: 1,
+    answers: {},   // { "ket1_t1": { "1": "B", ... } }
+    submitted: {}  // { "ket1_t1": true }
   };
 
   let timerInterval = null;
-  let mediaRecorder = null;
-  let audioChunks = [];
-  let isRecording = false;
-  let lastRecordingUrl = null;
+  let currentAudioSrc = "";
+
+  function testKey(bookId = state.bookId, testId = state.testId) {
+    return `${bookId}_${testId}`;
+  }
 
   function loadPersisted() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
-      if (saved.bookId) state.bookId = saved.bookId;
+      if (saved.bookId && DATA.books.some(b => b.id === saved.bookId)) state.bookId = saved.bookId;
       if (saved.testId) state.testId = saved.testId;
-      if (saved.notes) state.notes = saved.notes;
-      if (saved.completedParts) state.completedParts = saved.completedParts;
-      if (saved.drawings) state.drawings = saved.drawings;
+      if (saved.answers) state.answers = saved.answers;
+      if (saved.submitted) state.submitted = saved.submitted;
+      if (saved.playbackRate) state.playbackRate = saved.playbackRate;
     } catch (e) {
       // ignore storage errors
     }
@@ -44,9 +51,9 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         bookId: state.bookId,
         testId: state.testId,
-        notes: state.notes,
-        completedParts: state.completedParts,
-        drawings: state.drawings
+        answers: state.answers,
+        submitted: state.submitted,
+        playbackRate: state.playbackRate
       }));
       const el = document.getElementById("saveStatusText");
       if (el) {
@@ -67,36 +74,77 @@
     return book.tests.find(t => t.id === state.testId) || book.tests[0];
   }
 
-  function getPartPages() {
-    const book = getCurrentBook();
-    const test = getCurrentTest();
-    if (state.partId === "part1") {
-      const pages = [{ ...test.p3Page, tag: "Đề Paper 3" }];
-      if (book.hasFrames && test.framePages && test.framePages[0]) {
-        pages.push({ ...test.framePages[0], tag: "Khung giám khảo Part 1" });
-      }
-      return pages;
-    }
-    if (state.partId === "task1" || state.partId === "task2") {
-      const task = test.tasks[state.partId === "task1" ? 0 : 1];
-      const pages = [
-        { img: task.cardA.img, bookPage: task.cardA.bookPage, label: `Thẻ ${task.cardA.code} · ${task.cardA.title} (Trang ${task.cardA.bookPage})`, tag: `Thẻ ${task.cardA.code} (Trả lời)` },
-        { img: task.cardB.img, bookPage: task.cardB.bookPage, label: `Thẻ ${task.cardB.code} · ${task.cardB.title} (Trang ${task.cardB.bookPage})`, tag: `Thẻ ${task.cardB.code} (Đặt câu hỏi)` }
-      ];
-      if (book.hasFrames && test.framePages) {
-        const fIdx = state.partId === "task1" ? 1 : 2;
-        if (test.framePages[fIdx]) {
-          pages.push({ ...test.framePages[fIdx], tag: `Khung giám khảo` });
-        }
-      }
-      return pages;
-    }
-    if (state.partId === "frames" && book.hasFrames && test.framePages) {
-      return test.framePages.map((fp, i) => ({ ...fp, tag: `Frame ${i + 1}` }));
-    }
-    return [{ ...test.p3Page, tag: "Đề Paper 3" }];
+  function getTestAnswers(bookId = state.bookId, testId = state.testId) {
+    const k = testKey(bookId, testId);
+    if (!state.answers[k]) state.answers[k] = {};
+    return state.answers[k];
   }
 
+  function isTestSubmitted(bookId = state.bookId, testId = state.testId) {
+    return Boolean(state.submitted[testKey(bookId, testId)]);
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  // Answer normalization & grading
+  function normalizeText(s) {
+    return String(s ?? "")
+      .trim()
+      .toLowerCase()
+      .replace(/[’‘]/g, "'")
+      .replace(/\s+/g, " ")
+      .replace(/^[.,;:!?]+|[.,;:!?]+$/g, "");
+  }
+
+  function expandKeyVariants(keyStr) {
+    const parts = String(keyStr ?? "").split("/");
+    const variants = new Set();
+    for (const raw of parts) {
+      const p = raw.trim();
+      if (!p) continue;
+      // Variant 1: strip parentheses markers, keep inner text
+      const withInner = p.replace(/\(([^)]+)\)/g, "$1");
+      variants.add(normalizeText(withInner));
+      // Variant 2: remove parenthesized optional text completely
+      const withoutInner = p.replace(/\([^)]+\)/g, "");
+      variants.add(normalizeText(withoutInner));
+    }
+    return Array.from(variants).filter(Boolean);
+  }
+
+  function isAnswerCorrect(qNum, userVal, keyVal) {
+    const u = normalizeText(userVal);
+    if (!u) return false;
+    if (Number(qNum) <= 15) {
+      return u === normalizeText(keyVal);
+    }
+    const accepted = expandKeyVariants(keyVal);
+    return accepted.includes(u);
+  }
+
+  function computeTestScore(book, test) {
+    const ans = getTestAnswers(book.id, test.id);
+    let answered = 0;
+    let correct = 0;
+    for (let q = 1; q <= 25; q++) {
+      const u = ans[String(q)];
+      if (u && String(u).trim() !== "") {
+        answered++;
+        if (isAnswerCorrect(q, u, test.keys[String(q)])) {
+          correct++;
+        }
+      }
+    }
+    return { answered, correct, total: 25 };
+  }
+
+  // Timer
   function formatTime(sec) {
     const m = Math.floor(sec / 60);
     const s = sec % 60;
@@ -108,27 +156,28 @@
     const meta = document.getElementById("timerMeta");
     const btnToggle = document.getElementById("btnTimerToggle");
     const btnFinish = document.getElementById("btnFinishTest");
+    const submitted = isTestSubmitted();
 
     clock.textContent = formatTime(state.timerSeconds);
-    if (state.timerFinished) {
-      meta.textContent = "Đã hoàn thành lượt luyện tập";
-      btnToggle.textContent = "Luyện lại";
-      btnFinish.textContent = "Đã hoàn thành";
+    if (state.timerFinished || submitted) {
+      meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
+      btnToggle.textContent = "Đặt lại đồng hồ";
+      btnFinish.textContent = submitted ? "Đã chấm điểm" : "Nộp bài & Chấm điểm";
     } else if (state.timerRunning) {
-      meta.textContent = "Đang đếm ngược · 10 phút Speaking";
+      meta.textContent = "Đang đếm ngược · 30 phút Listening";
       btnToggle.textContent = "Tạm dừng";
-      btnFinish.textContent = "Hoàn thành bài";
+      btnFinish.textContent = "Nộp bài & Chấm điểm";
     } else {
-      meta.textContent = state.timerSeconds === 600
-        ? "Chưa bắt đầu · 10 phút (Part 1: 5–6 phút, Part 2: 3–4 phút)"
+      meta.textContent = state.timerSeconds === DEFAULT_TIMER_SEC
+        ? "Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)"
         : "Đang tạm dừng";
-      btnToggle.textContent = state.timerSeconds === 600 ? "Bắt đầu luyện" : "Tiếp tục";
-      btnFinish.textContent = "Hoàn thành bài";
+      btnToggle.textContent = state.timerSeconds === DEFAULT_TIMER_SEC ? "Bắt đầu luyện" : "Tiếp tục";
+      btnFinish.textContent = "Nộp bài & Chấm điểm";
     }
   }
 
   function toggleTimer() {
-    if (state.timerFinished) {
+    if (state.timerFinished || isTestSubmitted()) {
       resetTimer();
       return;
     }
@@ -154,41 +203,66 @@
 
   function resetTimer() {
     clearInterval(timerInterval);
-    state.timerSeconds = 600;
+    state.timerSeconds = DEFAULT_TIMER_SEC;
     state.timerRunning = false;
     state.timerFinished = false;
     updateTimerUI();
   }
 
-  function speakText(text) {
-    if (!("speechSynthesis" in window)) {
-      alert("Trình duyệt không hỗ trợ đọc giọng nói (TTS).");
-      return;
+  // Audio Player
+  function updateAudioBar() {
+    const book = getCurrentBook();
+    const test = getCurrentTest();
+    const audioEl = document.getElementById("audioPlayer");
+    const badge = document.getElementById("audioBadge");
+    const title = document.getElementById("audioTitle");
+    const sub = document.getElementById("audioSub");
+    const speedSelect = document.getElementById("speedSelect");
+
+    let targetSrc = "";
+    if (test.audio.mode === "single") {
+      targetSrc = test.audio.src;
+      badge.textContent = "FULL TEST AUDIO";
+      title.textContent = `${book.title} · ${test.title}`;
+      sub.textContent = "1 file audio cho cả 5 phần (Part 1 – Part 5)";
+    } else {
+      targetSrc = test.audio.tracks[state.partId] || test.audio.tracks.part1;
+      const partIdx = PARTS_META.findIndex(p => p.id === state.partId) + 1;
+      const trackMatch = targetSrc.match(/track(\d+)\.mp3/);
+      const trackNum = trackMatch ? trackMatch[1] : String(partIdx).padStart(2, "0");
+      badge.textContent = `PART ${partIdx} · TRACK ${trackNum}`;
+      title.textContent = `${book.title} · ${test.title} · Part ${partIdx}`;
+      sub.textContent = "Audio tự động chuyển theo từng Part";
     }
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "en-GB";
-    utter.rate = 0.92;
-    const voices = window.speechSynthesis.getVoices();
-    const gb = voices.find(v => v.lang.startsWith("en-GB")) || voices.find(v => v.lang.startsWith("en"));
-    if (gb) utter.voice = gb;
-    window.speechSynthesis.speak(utter);
+
+    if (currentAudioSrc !== targetSrc) {
+      currentAudioSrc = targetSrc;
+      audioEl.src = targetSrc;
+    }
+    audioEl.playbackRate = Number(state.playbackRate) || 1;
+    speedSelect.value = String(state.playbackRate);
   }
 
+  // Render Books & Tests
   function renderBooks() {
     const grid = document.getElementById("bookGrid");
-    grid.innerHTML = DATA.books.map(b => `
-      <button class="book-card ${b.id === state.bookId ? "active" : ""}" data-book="${b.id}">
-        <div class="book-card-title">${b.title}</div>
-        <div class="book-card-sub">${b.subtitle}</div>
-      </button>
-    `).join("");
+    grid.innerHTML = DATA.books.map(b => {
+      const doneTests = b.tests.filter(t => isTestSubmitted(b.id, t.id)).length;
+      const subText = doneTests > 0 ? `${doneTests}/4 đề đã chấm · 25 câu/đề` : b.subtitle;
+      return `
+        <button class="book-card ${b.id === state.bookId ? "active" : ""}" data-book="${b.id}">
+          <div class="book-card-title">${escapeHtml(b.title)}</div>
+          <div class="book-card-sub">${escapeHtml(subText)}</div>
+        </button>
+      `;
+    }).join("");
 
     grid.querySelectorAll(".book-card").forEach(btn => {
       btn.addEventListener("click", () => {
         state.bookId = btn.dataset.book;
+        state.testId = "t1";
         state.partId = "part1";
-        state.activePageIdx = 0;
+        resetTimer();
         savePersisted();
         renderAll();
       });
@@ -198,21 +272,31 @@
   function renderTests() {
     const book = getCurrentBook();
     document.getElementById("currentBookHeading").textContent = book.title;
-    document.getElementById("footerBook").textContent = `${book.title} · ${book.bookName}`;
+    document.getElementById("footerBook").textContent = book.title;
 
     const grid = document.getElementById("testGrid");
-    grid.innerHTML = book.tests.map(t => `
-      <button class="test-card ${t.id === state.testId ? "active" : ""}" data-test="${t.id}">
-        <div class="test-card-title">${t.title}</div>
-        <div class="test-card-sub">${book.title} · Speaking · Part 1 &amp; Part 2</div>
-      </button>
-    `).join("");
+    grid.innerHTML = book.tests.map(t => {
+      const { answered, correct, total } = computeTestScore(book, t);
+      const submitted = isTestSubmitted(book.id, t.id);
+      let sub = `Paper 2 · Listening · 25 câu`;
+      if (submitted) {
+        sub = `Điểm: ${correct}/${total} (${Math.round((correct / total) * 100)}%)`;
+      } else if (answered > 0) {
+        sub = `Đã trả lời ${answered}/${total} câu`;
+      }
+      return `
+        <button class="test-card ${t.id === state.testId ? "active" : ""}" data-test="${t.id}">
+          <div class="test-card-title">${escapeHtml(t.title)}</div>
+          <div class="test-card-sub">${escapeHtml(sub)}</div>
+        </button>
+      `;
+    }).join("");
 
     grid.querySelectorAll(".test-card").forEach(btn => {
       btn.addEventListener("click", () => {
         state.testId = btn.dataset.test;
         state.partId = "part1";
-        state.activePageIdx = 0;
+        resetTimer();
         savePersisted();
         renderAll();
       });
@@ -220,650 +304,551 @@
   }
 
   function renderModePills() {
-    document.querySelectorAll("#modePills .mode-pill").forEach(btn => {
-      btn.classList.toggle("active", btn.dataset.mode === state.mode);
+    document.querySelectorAll("#modePills .mode-pill").forEach(pill => {
+      pill.classList.toggle("active", pill.dataset.mode === state.mode);
     });
   }
 
-  function getPartsMenu() {
-    const book = getCurrentBook();
-    const test = getCurrentTest();
-    const menu = [
-      { id: "part1", title: "Part 1 · Phỏng vấn", sub: "5–6 phút · Hỏi đáp cá nhân" },
-      { id: "task1", title: `Part 2 · Tình huống 1`, sub: `${test.tasks[0].cardA.code} & ${test.tasks[0].cardB.code} · ${test.tasks[0].topic}` },
-      { id: "task2", title: `Part 2 · Tình huống 2`, sub: `${test.tasks[1].cardA.code} & ${test.tasks[1].cardB.code} · ${test.tasks[1].topic}` }
-    ];
-    if (book.hasFrames) {
-      menu.push({ id: "frames", title: "Khung đề giám khảo", sub: "Paper 3 frames (Trang gốc)" });
-    }
-    return menu;
+  // Answer handlers
+  function setAnswer(qNum, val) {
+    const ans = getTestAnswers();
+    ans[String(qNum)] = val;
+    savePersisted();
+    refreshProgressIndicators();
   }
 
-  function renderGuideMode() {
+  function refreshProgressIndicators() {
     const book = getCurrentBook();
     const test = getCurrentTest();
-    const main = document.getElementById("mainContent");
-    main.innerHTML = `
-      <div class="guide-card">
-        <h3 style="margin:0 0 6px; font-family: 'Newsreader', serif; font-size: 22px;">
-          ${book.title} · ${test.title} — Gợi ý &amp; Đáp án mẫu Speaking
-        </h3>
-        <p style="margin:0 0 16px; color: var(--text-muted); font-size: 13px;">
-          Tổng hợp toàn bộ câu hỏi gợi ý và câu trả lời mẫu trình độ A2 cho ${test.title}. Bấm <strong>Nghe</strong> để luyện phát âm chuẩn Anh-Anh.
-        </p>
+    const ans = getTestAnswers();
+    const submitted = isTestSubmitted();
 
-        <h4 style="margin: 16px 0 8px; color: var(--primary);">Part 1 · Phỏng vấn cá nhân (5–6 phút)</h4>
-        <table class="guide-table">
-          <thead>
-            <tr>
-              <th style="width: 38%;">Câu hỏi giám khảo</th>
-              <th>Gợi ý trả lời mẫu (A2)</th>
-              <th style="width: 80px;">Âm thanh</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${DATA.part1Bank.flatMap(g => g.questions).map(item => `
-              <tr>
-                <td><strong>${item.q}</strong></td>
-                <td>${item.a}</td>
-                <td><button class="btn-tts" data-tts="${escapeAttr(item.q)}">Nghe</button></td>
-              </tr>
-            `).join("")}
-          </tbody>
-        </table>
+    // Update sidebar part counts
+    PARTS_META.forEach(pm => {
+      let cnt = 0;
+      for (let q = pm.range[0]; q <= pm.range[1]; q++) {
+        if (ans[String(q)] && String(ans[String(q)]).trim() !== "") cnt++;
+      }
+      const pill = document.querySelector(`.part-count-pill[data-part-count="${pm.id}"]`);
+      if (pill) pill.textContent = `${cnt}/5`;
+    });
 
-        ${test.tasks.map((task, idx) => `
-          <h4 style="margin: 24px 0 8px; color: var(--primary);">
-            Part 2 · Tình huống ${idx + 1}: ${task.topic} (Thẻ ${task.cardA.code} &amp; ${task.cardB.code})
-          </h4>
-          <table class="guide-table">
-            <thead>
-              <tr>
-                <th style="width: 22%;">Từ gợi ý (${task.cardB.code})</th>
-                <th style="width: 36%;">Câu hỏi mẫu (Thí sinh B)</th>
-                <th>Câu trả lời mẫu từ thẻ ${task.cardA.code} (Thí sinh A)</th>
-                <th style="width: 80px;">Nghe</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${task.cardB.prompts.map(pr => `
-                <tr>
-                  <td><code>${pr.p}</code></td>
-                  <td><strong>${pr.q}</strong></td>
-                  <td>${pr.a}</td>
-                  <td><button class="btn-tts" data-tts="${escapeAttr(pr.q + " " + pr.a)}">Nghe</button></td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        `).join("")}
-      </div>
-    `;
-    bindTtsButtons(main);
-  }
-
-  function renderAllPagesMode() {
-    const book = getCurrentBook();
-    const test = getCurrentTest();
-    const pages = [
-      test.p3Page,
-      { img: test.tasks[0].cardA.img, bookPage: test.tasks[0].cardA.bookPage, label: `Visual ${test.tasks[0].cardA.code} (${test.tasks[0].cardA.title}) · Trang ${test.tasks[0].cardA.bookPage}` },
-      { img: test.tasks[0].cardB.img, bookPage: test.tasks[0].cardB.bookPage, label: `Visual ${test.tasks[0].cardB.code} (${test.tasks[0].cardB.title}) · Trang ${test.tasks[0].cardB.bookPage}` },
-      { img: test.tasks[1].cardA.img, bookPage: test.tasks[1].cardA.bookPage, label: `Visual ${test.tasks[1].cardA.code} (${test.tasks[1].cardA.title}) · Trang ${test.tasks[1].cardA.bookPage}` },
-      { img: test.tasks[1].cardB.img, bookPage: test.tasks[1].cardB.bookPage, label: `Visual ${test.tasks[1].cardB.code} (${test.tasks[1].cardB.title}) · Trang ${test.tasks[1].cardB.bookPage}` }
-    ];
-    if (book.hasFrames && test.framePages) {
-      pages.push(...test.framePages);
+    // Update 25-question mini grid
+    for (let q = 1; q <= 25; q++) {
+      const dot = document.querySelector(`.q-nav-dot[data-qnav="${q}"]`);
+      if (!dot) continue;
+      dot.classList.remove("answered", "correct", "wrong");
+      const val = ans[String(q)];
+      const hasVal = val && String(val).trim() !== "";
+      if (submitted) {
+        if (isAnswerCorrect(q, val, test.keys[String(q)])) {
+          dot.classList.add("correct");
+        } else {
+          dot.classList.add("wrong");
+        }
+      } else if (hasVal) {
+        dot.classList.add("answered");
+      }
     }
 
-    const main = document.getElementById("mainContent");
-    main.innerHTML = `
-      <div class="guide-card">
-        <h3 style="margin:0 0 6px; font-family: 'Newsreader', serif; font-size: 22px;">
-          ${book.title} · ${test.title} — Tất cả trang gốc từ PDF
-        </h3>
-        <p style="margin:0 0 18px; color: var(--text-muted); font-size: 13px;">
-          Toàn bộ trang đề Paper 3 Speaking và Visual Materials gốc của ${test.title}. Bấm vào ảnh để phóng to.
-        </p>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
-          ${pages.map(p => `
-            <div style="border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #fff;">
-              <div style="padding: 8px 12px; background: var(--surface-soft); font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--border);">
-                ${p.label}
-              </div>
-              <img src="${p.img}" alt="${escapeAttr(p.label)}" data-zoom="${p.img}" data-zoom-title="${escapeAttr(p.label)}"
-                   style="width:100%; display:block; cursor: zoom-in;" loading="lazy" />
-            </div>
-          `).join("")}
+    // Update test card subtitles without full re-render
+    const { answered, correct, total } = computeTestScore(book, test);
+    const activeCardSub = document.querySelector(`.test-card[data-test="${test.id}"] .test-card-sub`);
+    if (activeCardSub) {
+      if (submitted) {
+        activeCardSub.textContent = `Điểm: ${correct}/${total} (${Math.round((correct / total) * 100)}%)`;
+      } else if (answered > 0) {
+        activeCardSub.textContent = `Đã trả lời ${answered}/${total} câu`;
+      } else {
+        activeCardSub.textContent = `Paper 2 · Listening · 25 câu`;
+      }
+    }
+
+    const totalAnsweredEl = document.getElementById("qNavAnsweredCount");
+    if (totalAnsweredEl) totalAnsweredEl.textContent = `${answered}/25`;
+  }
+
+  // Render Parts
+  function renderPart1(part, ans, keys, submitted) {
+    const ex = part.example;
+    let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
+
+    if (ex) {
+      html += `
+        <div class="example-box">
+          <span class="example-badge">EXAMPLE · ĐÁP ÁN MẪU: ${escapeHtml(ex.answer)}</span>
+          <div class="q-title"><span class="q-num">0</span>${escapeHtml(ex.question)}</div>
+          ${ex.img ? `<div class="q-img-wrap"><img src="${escapeHtml(ex.img)}" alt="Example" class="zoomable-img" data-title="Example · ${escapeHtml(ex.question)}" /></div>` : ""}
         </div>
-      </div>
-    `;
-    main.querySelectorAll("img[data-zoom]").forEach(img => {
-      img.addEventListener("click", () => openZoom(img.dataset.zoom, img.dataset.zoomTitle));
-    });
+      `;
+    }
+
+    html += `<div class="q-list">`;
+    for (const q of part.questions) {
+      const qStr = String(q.num);
+      const userVal = ans[qStr] || "";
+      const keyVal = keys[qStr] || "";
+      const ok = submitted && isAnswerCorrect(q.num, userVal, keyVal);
+      const cardCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
+
+      html += `
+        <div class="q-card ${cardCls}" id="question-${q.num}">
+          <div class="q-head">
+            <div class="q-title"><span class="q-num">${q.num}</span>${escapeHtml(q.question)}</div>
+          </div>
+          ${q.img ? `<div class="q-img-wrap"><img src="${escapeHtml(q.img)}" alt="Question ${q.num}" class="zoomable-img" data-title="Question ${q.num} · ${escapeHtml(q.question)}" /></div>` : ""}
+          <div class="opt-row-abc">
+            ${["A", "B", "C"].map(letter => {
+              let cls = "";
+              if (submitted) {
+                if (letter === keyVal) cls = "ans-right";
+                else if (letter === userVal && letter !== keyVal) cls = "ans-wrong";
+              } else if (userVal === letter) {
+                cls = "selected";
+              }
+              return `<button type="button" class="opt-btn-abc ${cls}" data-q="${q.num}" data-val="${letter}">${letter}</button>`;
+            }).join("")}
+          </div>
+          ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Chính xác" : `✗ Sai · Đáp án đúng: ${escapeHtml(keyVal)}`}</div>` : ""}
+        </div>
+      `;
+    }
+    html += `</div>`;
+    return html;
+  }
+
+  function renderPart2(part, ans, keys, submitted) {
+    const ex = part.example;
+    let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
+
+    if (ex) {
+      html += `
+        <div class="example-box">
+          <span class="example-badge">EXAMPLE</span>
+          <div class="q-title"><span class="q-num">0</span>${escapeHtml(ex.item)} → <strong>${escapeHtml(ex.answer)}</strong></div>
+        </div>
+      `;
+    }
+
+    html += `<div class="part2-grid">`;
+    // Left column: items 6-10
+    html += `<div class="part2-col"><div class="part2-col-title">${escapeHtml(part.list_title_left || "ITEMS")}</div>`;
+    for (const item of part.items) {
+      const qStr = String(item.num);
+      const userVal = ans[qStr] || "";
+      const keyVal = keys[qStr] || "";
+      const ok = submitted && isAnswerCorrect(item.num, userVal, keyVal);
+      const rowCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
+
+      html += `
+        <div class="match-row ${rowCls}" id="question-${item.num}">
+          <div>
+            <span class="q-num">${item.num}</span>
+            <strong>${escapeHtml(item.label)}</strong>
+            ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Đúng" : `✗ Đáp án: ${escapeHtml(keyVal)}`}</div>` : ""}
+          </div>
+          <select class="match-select" data-q="${item.num}" ${submitted ? "disabled" : ""}>
+            <option value="">-- Chọn A–H --</option>
+            ${part.options.map(opt => `<option value="${opt.letter}" ${userVal === opt.letter ? "selected" : ""}>${opt.letter} · ${escapeHtml(opt.label)}</option>`).join("")}
+          </select>
+        </div>
+      `;
+    }
+    html += `</div>`;
+
+    // Right column: options A-H
+    html += `<div class="part2-col"><div class="part2-col-title">${escapeHtml(part.list_title_right || "OPTIONS")}</div>`;
+    for (const opt of part.options) {
+      html += `
+        <div class="part2-opt-item">
+          <span class="opt-letter">${escapeHtml(opt.letter)}</span>
+          <span>${escapeHtml(opt.label)}</span>
+        </div>
+      `;
+    }
+    html += `</div></div>`;
+    return html;
+  }
+
+  function renderPart3(part, ans, keys, submitted) {
+    const ex = part.example;
+    let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
+
+    if (ex) {
+      html += `
+        <div class="example-box">
+          <span class="example-badge">EXAMPLE · ĐÁP ÁN MẪU: ${escapeHtml(ex.answer)}</span>
+          <div class="q-title" style="margin-bottom:8px;"><span class="q-num">0</span>${escapeHtml(ex.question)}</div>
+          <div class="opt-col-list">
+            ${["A", "B", "C"].map(l => `
+              <div class="opt-btn-row ${ex.answer === l ? "ans-right" : ""}" style="cursor:default;">
+                <span class="opt-letter">${l}</span>
+                <span>${escapeHtml(ex.options[l] || "")}</span>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    html += `<div class="q-list">`;
+    for (const q of part.questions) {
+      const qStr = String(q.num);
+      const userVal = ans[qStr] || "";
+      const keyVal = keys[qStr] || "";
+      const ok = submitted && isAnswerCorrect(q.num, userVal, keyVal);
+      const cardCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
+
+      html += `
+        <div class="q-card ${cardCls}" id="question-${q.num}">
+          <div class="q-head">
+            <div class="q-title"><span class="q-num">${q.num}</span>${escapeHtml(q.question)}</div>
+          </div>
+          <div class="opt-col-list">
+            ${["A", "B", "C"].map(letter => {
+              let cls = "";
+              if (submitted) {
+                if (letter === keyVal) cls = "ans-right";
+                else if (letter === userVal && letter !== keyVal) cls = "ans-wrong";
+              } else if (userVal === letter) {
+                cls = "selected";
+              }
+              return `
+                <button type="button" class="opt-btn-row ${cls}" data-q="${q.num}" data-val="${letter}">
+                  <span class="opt-letter">${letter}</span>
+                  <span>${escapeHtml(q.options[letter] || "")}</span>
+                </button>
+              `;
+            }).join("")}
+          </div>
+          ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Chính xác" : `✗ Sai · Đáp án đúng: ${escapeHtml(keyVal)}`}</div>` : ""}
+        </div>
+      `;
+    }
+    html += `</div>`;
+    return html;
+  }
+
+  function renderPartForm(part, ans, keys, submitted) {
+    let html = `<div class="instruction-box">${escapeHtml(part.instruction)}</div>`;
+    html += `<div class="form-paper">`;
+    if (part.form_title) {
+      html += `<h3 class="form-paper-title">${escapeHtml(part.form_title)}</h3>`;
+    }
+
+    for (const row of part.form_rows) {
+      if (row.num === null || row.num === undefined) {
+        html += `
+          <div class="form-row">
+            <div class="form-row-label">${escapeHtml(row.label)}</div>
+            <div class="form-row-value">
+              <span class="form-static-val">${escapeHtml(row.value || "")}</span>
+            </div>
+          </div>
+        `;
+      } else {
+        const qStr = String(row.num);
+        const userVal = ans[qStr] || "";
+        const keyVal = keys[qStr] || "";
+        const ok = submitted && isAnswerCorrect(row.num, userVal, keyVal);
+        const inpCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
+
+        html += `
+          <div class="form-row" id="question-${row.num}">
+            <div class="form-row-label">
+              <span class="q-num">${row.num}</span>${escapeHtml(row.label)}
+            </div>
+            <div>
+              <div class="form-row-value">
+                ${row.prefix ? `<span>${escapeHtml(row.prefix)}</span>` : ""}
+                <input
+                  type="text"
+                  class="form-input ${inpCls}"
+                  data-q="${row.num}"
+                  value="${escapeHtml(userVal)}"
+                  placeholder="Nhập câu trả lời..."
+                  ${submitted ? "readonly" : ""}
+                />
+                ${row.suffix ? `<span>${escapeHtml(row.suffix)}</span>` : ""}
+              </div>
+              ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Chính xác" : `✗ Đáp án: ${escapeHtml(keyVal)}`}</div>` : ""}
+            </div>
+          </div>
+        `;
+      }
+    }
+    html += `</div>`;
+    return html;
   }
 
   function renderPracticeWorkspace() {
     const book = getCurrentBook();
     const test = getCurrentTest();
-    const parts = getPartsMenu();
-    const pages = getPartPages();
-    if (state.activePageIdx >= pages.length) state.activePageIdx = 0;
-    const currentPage = pages[state.activePageIdx];
+    const ans = getTestAnswers();
+    const submitted = isTestSubmitted();
+    const { answered, correct, total } = computeTestScore(book, test);
 
-    const noteKey = `${book.id}_${test.id}_${state.partId}`;
-    const savedNote = state.notes[noteKey] || "";
-    const isDone = !!state.completedParts[noteKey];
+    const activePartMeta = PARTS_META.find(p => p.id === state.partId) || PARTS_META[0];
+    const partIdx = PARTS_META.findIndex(p => p.id === state.partId);
+    const partData = test.paper2[state.partId];
 
-    const main = document.getElementById("mainContent");
-    main.innerHTML = `
-      <div class="workspace">
-        <!-- Left Sidebar -->
-        <aside class="sidebar-card">
-          <div class="sidebar-heading">CHỌN PHẦN</div>
-          <div class="part-list">
-            ${parts.map(p => `
-              <button class="part-item ${p.id === state.partId ? "active" : ""}" data-part="${p.id}">
-                <span>${p.title}</span>
-                <span class="part-item-sub">${p.sub}</span>
-              </button>
-            `).join("")}
-          </div>
-          <div class="sidebar-note">
-            Đề gốc bên cạnh hiển thị nguyên bản trang sách PDF. Dùng công cụ phía trên để highlight hoặc ghi chú trực tiếp.
-          </div>
-        </aside>
+    let partHtml = "";
+    if (state.partId === "part1") partHtml = renderPart1(partData, ans, test.keys, submitted);
+    else if (state.partId === "part2") partHtml = renderPart2(partData, ans, test.keys, submitted);
+    else if (state.partId === "part3") partHtml = renderPart3(partData, ans, test.keys, submitted);
+    else partHtml = renderPartForm(partData, ans, test.keys, submitted);
 
-        <!-- Center Viewer -->
-        <section class="viewer-card">
-          <div class="viewer-header">
-            <span class="viewer-title">${book.title} · ${test.title} · ${parts.find(p => p.id === state.partId)?.title || ""}</span>
-            <button class="btn-outline" id="btnZoomPage" style="padding: 5px 11px; font-size: 12px;">Phóng to trang</button>
-          </div>
-
-          <div class="viewer-toolbar">
-            <div class="tool-group">
-              <button class="tool-btn ${state.drawTool === "select" ? "active" : ""}" data-tool="select">Chọn</button>
-              <button class="tool-btn ${state.drawTool === "underline" ? "active" : ""}" data-tool="underline">Gạch chân</button>
-              <button class="tool-btn tool-highlight ${state.drawTool === "highlight" ? "active" : ""}" data-tool="highlight">Highlight vàng</button>
-              <button class="tool-btn ${state.drawTool === "pen" ? "active" : ""}" data-tool="pen">Vẽ tự do</button>
-              <button class="tool-btn ${state.drawTool === "eraser" ? "active" : ""}" data-tool="eraser">Tẩy</button>
-              <button class="tool-btn" id="btnClearDraw">Xóa tất cả</button>
-            </div>
-          </div>
-
-          <div class="tool-hint" id="toolHint">
-            ${getToolHintText()}
-          </div>
-
-          ${pages.length > 1 ? `
-            <div class="page-tabs">
-              ${pages.map((pg, idx) => `
-                <button class="page-tab ${idx === state.activePageIdx ? "active" : ""}" data-page-idx="${idx}">
-                  ${pg.tag || `Trang ${pg.bookPage}`}
-                </button>
-              `).join("")}
-            </div>
-          ` : ""}
-
-          <div class="canvas-stage">
-            <div class="page-frame" id="pageFrame">
-              <img id="pageImg" src="${currentPage.img}" alt="${escapeAttr(currentPage.label)}" />
-              <canvas class="draw-canvas" id="drawCanvas"></canvas>
-            </div>
-          </div>
-
-          <div class="viewer-footer">
-            <span class="viewer-page-info">${book.title} · ${test.title} · ${currentPage.label}</span>
-            <div class="viewer-nav">
-              <button class="btn-outline" id="btnPrevPart">‹ Phần trước</button>
-              <button class="btn-outline" id="btnNextPart">Phần tiếp ›</button>
-            </div>
-          </div>
-        </section>
-
-        <!-- Right Practice Panel -->
-        <aside class="practice-card">
-          ${renderRightPanel(test, noteKey, savedNote, isDone)}
-        </aside>
-      </div>
-    `;
-
-    bindWorkspaceEvents(parts, pages, currentPage, noteKey);
-  }
-
-  function getToolHintText() {
-    switch (state.drawTool) {
-      case "underline": return "Chế độ gạch chân: Kéo ngang trên ảnh đề để gạch chân từ khóa.";
-      case "highlight": return "Chế độ highlight: Tô vàng thông tin quan trọng trên thẻ đề.";
-      case "pen": return "Chế độ vẽ tự do: Khoanh tròn hoặc ghi chú nhanh lên đề.";
-      case "eraser": return "Chế độ tẩy: Kéo qua nét vẽ để xóa.";
-      default: return "Chế độ chọn: đọc đề bình thường.";
-    }
-  }
-
-  function renderRightPanel(test, noteKey, savedNote, isDone) {
-    if (state.partId === "part1" || state.partId === "frames") {
-      return `
-        <div class="practice-header">
-          <h3 class="practice-title">Luyện Part 1</h3>
-          <span class="practice-badge">${isDone ? "Đã luyện" : "5–6 phút"}</span>
+    const scoreBannerHtml = submitted ? `
+      <div class="score-banner">
+        <div>
+          <div class="score-main">Kết quả: ${correct} / ${total} câu đúng (${Math.round((correct / total) * 100)}%)</div>
+          <div class="score-sub">Bạn đã hoàn thành ${book.title} · ${test.title}. Xem lại từng câu bên dưới hoặc chuyển sang tab Đáp án &amp; Bảng điểm.</div>
         </div>
-        <div class="prompt-list">
-          ${DATA.part1Bank.map(group => `
-            <div style="font-size: 11px; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px;">
-              ${group.phase}
-            </div>
-            ${group.questions.map(item => `
-              <div class="prompt-item">
-                <div class="prompt-item-top">
-                  <span class="prompt-q">${item.q}</span>
-                  <button class="btn-tts" data-tts="${escapeAttr(item.q)}">Nghe</button>
+        <button class="btn-outline" id="btnViewKeyFromBanner" type="button">Xem bảng đáp án</button>
+      </div>
+    ` : "";
+
+    const sidebarHtml = `
+      <aside class="sidebar-card">
+        <div class="sidebar-heading">CÁC PHẦN (PARTS)</div>
+        <div class="part-list">
+          ${PARTS_META.map(pm => {
+            let cnt = 0;
+            for (let q = pm.range[0]; q <= pm.range[1]; q++) {
+              if (ans[String(q)] && String(ans[String(q)]).trim() !== "") cnt++;
+            }
+            return `
+              <button class="part-item ${pm.id === state.partId ? "active" : ""}" data-part="${pm.id}">
+                <div class="part-item-top">
+                  <span>${pm.label}</span>
+                  <span class="part-count-pill" data-part-count="${pm.id}">${cnt}/5</span>
                 </div>
-                <button class="sample-toggle" data-toggle-sample>Xem gợi ý trả lời</button>
-                <div class="prompt-sample">${item.a}</div>
-              </div>
-            `).join("")}
-          `).join("")}
+                <span class="part-item-sub">${pm.sub}</span>
+              </button>
+            `;
+          }).join("")}
         </div>
-        ${renderRecorderAndNotes(savedNote, isDone)}
-      `;
-    }
 
-    const task = test.tasks[state.partId === "task1" ? 0 : 1];
-    return `
-      <div class="practice-header">
-        <h3 class="practice-title">Luyện Part 2</h3>
-        <span class="practice-badge">${task.topic}</span>
-      </div>
-
-      <div class="role-tabs">
-        <button class="role-tab ${state.role === "B" ? "active" : ""}" data-role="B">Vai B · Hỏi (${task.cardB.code})</button>
-        <button class="role-tab ${state.role === "A" ? "active" : ""}" data-role="A">Vai A · Trả lời (${task.cardA.code})</button>
-      </div>
-
-      ${state.role === "B" ? `
-        <div class="prompt-list">
-          ${task.cardB.prompts.map((pr, idx) => `
-            <div class="prompt-item">
-              <div class="prompt-item-top">
-                <span class="prompt-q">${idx + 1}. ${pr.p}</span>
-                <button class="btn-tts" data-tts="${escapeAttr(pr.q)}">Nghe</button>
-              </div>
-              <button class="sample-toggle" data-toggle-sample>Xem câu hỏi mẫu</button>
-              <div class="prompt-sample"><strong>Hỏi:</strong> ${pr.q}<br/><strong>Đáp:</strong> ${pr.a}</div>
-            </div>
-          `).join("")}
-        </div>
-      ` : `
-        <div class="prompt-list">
-          <div class="prompt-item" style="background: var(--surface-green); border-color: rgba(27,77,62,0.18);">
-            <div class="prompt-q" style="margin-bottom: 6px;">Thông tin trên thẻ ${task.cardA.code}:</div>
-            <ul style="margin: 0; padding-left: 16px; font-size: 12.5px; color: var(--text);">
-              ${task.cardA.info.map(line => `<li style="margin-bottom: 3px;">${line}</li>`).join("")}
-            </ul>
+        <div class="q-nav-box">
+          <div class="q-nav-title">
+            <span>TIẾN ĐỘ 25 CÂU</span>
+            <span id="qNavAnsweredCount">${answered}/25</span>
           </div>
-          ${task.cardB.prompts.map((pr, idx) => `
-            <div class="prompt-item">
-              <div class="prompt-item-top">
-                <span class="prompt-q">${idx + 1}. ${pr.q}</span>
-                <button class="btn-tts" data-tts="${escapeAttr(pr.q)}">Nghe hỏi</button>
-              </div>
-              <button class="sample-toggle" data-toggle-sample>Xem gợi ý trả lời</button>
-              <div class="prompt-sample">${pr.a}</div>
+          <div class="q-nav-grid">
+            ${Array.from({ length: 25 }, (_, i) => {
+              const q = i + 1;
+              const u = ans[String(q)];
+              let cls = "";
+              if (submitted) {
+                cls = isAnswerCorrect(q, u, test.keys[String(q)]) ? "correct" : "wrong";
+              } else if (u && String(u).trim() !== "") {
+                cls = "answered";
+              }
+              return `<button type="button" class="q-nav-dot ${cls}" data-qnav="${q}">${q}</button>`;
+            }).join("")}
+          </div>
+        </div>
+
+        <div class="sidebar-note">
+          ${escapeHtml(test.paper2.time || "(approximately 30 minutes)")}<br />
+          Bài làm được tự động lưu trên trình duyệt của bạn.
+        </div>
+      </aside>
+    `;
+
+    const viewerHtml = `
+      <div class="viewer-card">
+        <div class="viewer-header">
+          <span class="viewer-title">${escapeHtml(test.paper2.title)} · ${activePartMeta.label.toUpperCase()}</span>
+          <span class="viewer-title">${activePartMeta.sub}</span>
+        </div>
+        <div class="part-body">
+          ${scoreBannerHtml}
+          ${partHtml}
+          <div class="part-footer-nav">
+            <button class="btn-outline" id="btnPrevPart" type="button" ${partIdx === 0 ? "disabled" : ""}>← Part trước</button>
+            <button class="btn-primary" id="btnNextPart" type="button" ${partIdx === PARTS_META.length - 1 ? "disabled" : ""}>Part tiếp theo →</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("mainContent").innerHTML = `
+      <div class="listening-workspace">
+        ${sidebarHtml}
+        ${viewerHtml}
+      </div>
+    `;
+
+    bindWorkspaceEvents();
+  }
+
+  function renderAnswerKeyView() {
+    const book = getCurrentBook();
+    const test = getCurrentTest();
+    const ans = getTestAnswers();
+    const { answered, correct, total } = computeTestScore(book, test);
+
+    const rowsHtml = Array.from({ length: 25 }, (_, i) => {
+      const q = i + 1;
+      const qStr = String(q);
+      const partIdx = Math.ceil(q / 5);
+      const userVal = ans[qStr] || "";
+      const keyVal = test.keys[qStr] || "";
+      const ok = userVal ? isAnswerCorrect(q, userVal, keyVal) : false;
+      const statusText = !userVal ? "Chưa làm" : (ok ? "✓ Đúng" : "✗ Sai");
+      const statusColor = !userVal ? "var(--text-muted)" : (ok ? "#1e6b43" : "var(--danger)");
+
+      return `
+        <tr>
+          <td><strong>Câu ${q}</strong></td>
+          <td>Part ${partIdx}</td>
+          <td>${userVal ? escapeHtml(userVal) : "<span style='color:var(--text-light)'>—</span>"}</td>
+          <td><strong>${escapeHtml(keyVal)}</strong></td>
+          <td style="font-weight:700;color:${statusColor}">${statusText}</td>
+        </tr>
+      `;
+    }).join("");
+
+    document.getElementById("mainContent").innerHTML = `
+      <div class="guide-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h2 class="section-heading" style="margin:0 0 4px;">Đáp án chính thức · ${escapeHtml(book.title)} · ${escapeHtml(test.title)}</h2>
+            <div style="font-size:13px;color:var(--text-muted);">
+              Đã trả lời: <strong>${answered}/${total}</strong> · Số câu đúng: <strong>${correct}/${total}</strong> (${Math.round((correct / total) * 100)}%)
             </div>
-          `).join("")}
+          </div>
+          <button class="btn-primary" id="btnBackToPractice" type="button">Quay lại làm bài</button>
         </div>
-      `}
-
-      ${renderRecorderAndNotes(savedNote, isDone)}
-    `;
-  }
-
-  function renderRecorderAndNotes(savedNote, isDone) {
-    return `
-      <div class="recorder-box">
-        <div class="recorder-title">
-          <span>Ghi âm tự luyện nói</span>
-          <span id="recStatus" style="font-weight: 500; color: var(--text-muted);">${isRecording ? "Đang thu..." : "Sẵn sàng"}</span>
-        </div>
-        <div class="recorder-controls">
-          <button class="btn-rec ${isRecording ? "recording" : ""}" id="btnRecord">
-            ${isRecording ? "Dừng ghi âm" : "Bắt đầu ghi âm"}
-          </button>
-        </div>
-        ${lastRecordingUrl ? `<audio class="rec-audio" controls src="${lastRecordingUrl}"></audio>` : `<div id="recAudioSlot"></div>`}
-      </div>
-
-      <label class="notes-label" for="notesArea">Ghi chú ý chính / Từ vựng của bạn</label>
-      <textarea class="notes-area" id="notesArea" placeholder="Ghi nhanh câu trả lời hoặc từ khóa...">${escapeHtml(savedNote)}</textarea>
-
-      <div class="practice-check-row">
-        <button class="btn-primary" id="btnMarkPartDone" style="width:100%; opacity: ${isDone ? "0.78" : "1"};">
-          ${isDone ? "Đã đánh dấu hoàn thành phần này ✓" : "Đánh dấu đã luyện xong phần này"}
-        </button>
-        <p class="practice-hint">
-          Ghi chú và tiến độ luyện tập được tự động lưu trên trình duyệt của bạn.
-        </p>
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th>Câu</th>
+              <th>Phần</th>
+              <th>Bài làm của bạn</th>
+              <th>Đáp án gốc</th>
+              <th>Kết quả</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+        </table>
       </div>
     `;
+
+    document.getElementById("btnBackToPractice").addEventListener("click", () => {
+      state.mode = "practice";
+      renderAll();
+    });
   }
 
-  function bindWorkspaceEvents(parts, pages, currentPage, noteKey) {
-    const main = document.getElementById("mainContent");
+  function bindWorkspaceEvents() {
+    const submitted = isTestSubmitted();
 
-    // Part menu
-    main.querySelectorAll(".part-item").forEach(btn => {
+    // Part navigation
+    document.querySelectorAll(".part-item").forEach(btn => {
       btn.addEventListener("click", () => {
         state.partId = btn.dataset.part;
-        state.activePageIdx = 0;
+        updateAudioBar();
         renderPracticeWorkspace();
       });
     });
 
-    // Page tabs
-    main.querySelectorAll(".page-tab").forEach(btn => {
-      btn.addEventListener("click", () => {
-        state.activePageIdx = parseInt(btn.dataset.pageIdx, 10);
-        renderPracticeWorkspace();
-      });
-    });
-
-    // Prev / Next part
-    const curIdx = parts.findIndex(p => p.id === state.partId);
-    const btnPrev = document.getElementById("btnPrevPart");
-    const btnNext = document.getElementById("btnNextPart");
-    btnPrev.disabled = curIdx <= 0;
-    btnNext.disabled = curIdx >= parts.length - 1;
-    btnPrev.addEventListener("click", () => {
-      if (curIdx > 0) {
-        state.partId = parts[curIdx - 1].id;
-        state.activePageIdx = 0;
-        renderPracticeWorkspace();
-      }
-    });
-    btnNext.addEventListener("click", () => {
-      if (curIdx < parts.length - 1) {
-        state.partId = parts[curIdx + 1].id;
-        state.activePageIdx = 0;
-        renderPracticeWorkspace();
-      }
-    });
-
-    // Zoom
-    document.getElementById("btnZoomPage").addEventListener("click", () => {
-      openZoom(currentPage.img, currentPage.label);
-    });
-
-    // Annotation tools
-    main.querySelectorAll(".tool-btn[data-tool]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        state.drawTool = btn.dataset.tool;
-        main.querySelectorAll(".tool-btn[data-tool]").forEach(b => b.classList.toggle("active", b === btn));
-        document.getElementById("toolHint").textContent = getToolHintText();
-        setupCanvasCursor();
-      });
-    });
-
-    // Role switcher
-    main.querySelectorAll(".role-tab").forEach(btn => {
-      btn.addEventListener("click", () => {
-        state.role = btn.dataset.role;
-        // Auto-switch page tab to match role (A -> 0, B -> 1)
-        if (pages.length >= 2) {
-          state.activePageIdx = state.role === "A" ? 0 : 1;
+    // Mini 25-question nav
+    document.querySelectorAll(".q-nav-dot").forEach(dot => {
+      dot.addEventListener("click", () => {
+        const q = Number(dot.dataset.qnav);
+        const targetPart = `part${Math.ceil(q / 5)}`;
+        if (state.partId !== targetPart) {
+          state.partId = targetPart;
+          updateAudioBar();
+          renderPracticeWorkspace();
         }
-        renderPracticeWorkspace();
+        const el = document.getElementById(`question-${q}`);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
       });
     });
 
-    // Sample toggles
-    main.querySelectorAll("[data-toggle-sample]").forEach(btn => {
+    // Prev/Next Part
+    const partIdx = PARTS_META.findIndex(p => p.id === state.partId);
+    const prevBtn = document.getElementById("btnPrevPart");
+    const nextBtn = document.getElementById("btnNextPart");
+    if (prevBtn && partIdx > 0) {
+      prevBtn.addEventListener("click", () => {
+        state.partId = PARTS_META[partIdx - 1].id;
+        updateAudioBar();
+        renderPracticeWorkspace();
+        window.scrollTo({ top: 320, behavior: "smooth" });
+      });
+    }
+    if (nextBtn && partIdx < PARTS_META.length - 1) {
+      nextBtn.addEventListener("click", () => {
+        state.partId = PARTS_META[partIdx + 1].id;
+        updateAudioBar();
+        renderPracticeWorkspace();
+        window.scrollTo({ top: 320, behavior: "smooth" });
+      });
+    }
+
+    // Banner button
+    const viewKeyBtn = document.getElementById("btnViewKeyFromBanner");
+    if (viewKeyBtn) {
+      viewKeyBtn.addEventListener("click", () => {
+        state.mode = "answerkey";
+        renderAll();
+      });
+    }
+
+    // Zoomable images
+    document.querySelectorAll(".zoomable-img").forEach(img => {
+      img.addEventListener("click", () => {
+        document.getElementById("zoomTitle").textContent = img.dataset.title || "Hình gốc";
+        document.getElementById("zoomImg").src = img.src;
+        document.getElementById("zoomModal").classList.add("open");
+      });
+    });
+
+    if (submitted) return;
+
+    // Part 1 & Part 3 buttons
+    document.querySelectorAll(".opt-btn-abc, .opt-btn-row[data-q]").forEach(btn => {
       btn.addEventListener("click", () => {
-        const sample = btn.nextElementSibling;
-        const open = sample.classList.toggle("visible");
-        btn.textContent = open ? "Ẩn gợi ý" : (state.partId === "part1" ? "Xem gợi ý trả lời" : "Xem câu hỏi mẫu");
+        const q = btn.dataset.q;
+        const val = btn.dataset.val;
+        setAnswer(q, val);
+        // Update sibling buttons in same question
+        const card = btn.closest(".q-card");
+        if (card) {
+          card.querySelectorAll("[data-q]").forEach(b => {
+            b.classList.toggle("selected", b.dataset.val === val);
+          });
+        }
       });
     });
 
-    bindTtsButtons(main);
-
-    // Notes
-    const notesEl = document.getElementById("notesArea");
-    if (notesEl) {
-      notesEl.addEventListener("input", () => {
-        state.notes[noteKey] = notesEl.value;
-        savePersisted();
+    // Part 2 select
+    document.querySelectorAll(".match-select").forEach(sel => {
+      sel.addEventListener("change", () => {
+        setAnswer(sel.dataset.q, sel.value);
       });
-    }
+    });
 
-    // Mark part done
-    const btnDone = document.getElementById("btnMarkPartDone");
-    if (btnDone) {
-      btnDone.addEventListener("click", () => {
-        state.completedParts[noteKey] = !state.completedParts[noteKey];
-        savePersisted();
-        renderPracticeWorkspace();
+    // Part 4 & 5 text inputs
+    document.querySelectorAll(".form-input[data-q]").forEach(inp => {
+      inp.addEventListener("input", () => {
+        setAnswer(inp.dataset.q, inp.value);
       });
-    }
-
-    // Recorder
-    const btnRec = document.getElementById("btnRecord");
-    if (btnRec) {
-      btnRec.addEventListener("click", toggleRecording);
-    }
-
-    // Canvas drawing setup
-    initCanvas(currentPage.img);
+    });
   }
 
-  function setupCanvasCursor() {
-    const canvas = document.getElementById("drawCanvas");
-    if (!canvas) return;
-    if (state.drawTool === "select") {
-      canvas.style.pointerEvents = "none";
-      canvas.style.cursor = "default";
+  function renderMainContent() {
+    if (state.mode === "answerkey") {
+      renderAnswerKeyView();
     } else {
-      canvas.style.pointerEvents = "auto";
-      canvas.style.cursor = state.drawTool === "eraser" ? "cell" : "crosshair";
+      renderPracticeWorkspace();
     }
-  }
-
-  function initCanvas(drawKey) {
-    const img = document.getElementById("pageImg");
-    const canvas = document.getElementById("drawCanvas");
-    if (!img || !canvas) return;
-
-    const syncSize = () => {
-      const rect = img.getBoundingClientRect();
-      if (!rect.width || !rect.height) return;
-      canvas.width = rect.width;
-      canvas.height = rect.height;
-      const ctx = canvas.getContext("2d");
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (state.drawings[drawKey]) {
-        const savedImg = new Image();
-        savedImg.onload = () => ctx.drawImage(savedImg, 0, 0, canvas.width, canvas.height);
-        savedImg.src = state.drawings[drawKey];
-      }
-    };
-
-    if (img.complete) syncSize();
-    else img.onload = syncSize;
-
-    setupCanvasCursor();
-
-    let drawing = false;
-    let startX = 0;
-    let startY = 0;
-    let snapshot = null;
-
-    const getPos = (e) => {
-      const r = canvas.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-      return { x: clientX - r.left, y: clientY - r.top };
-    };
-
-    const startDraw = (e) => {
-      if (state.drawTool === "select") return;
-      e.preventDefault();
-      drawing = true;
-      const pos = getPos(e);
-      startX = pos.x;
-      startY = pos.y;
-      const ctx = canvas.getContext("2d");
-      if (state.drawTool === "underline") {
-        snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(pos.x, pos.y);
-      }
-    };
-
-    const moveDraw = (e) => {
-      if (!drawing) return;
-      e.preventDefault();
-      const pos = getPos(e);
-      const ctx = canvas.getContext("2d");
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-
-      if (state.drawTool === "underline") {
-        if (snapshot) ctx.putImageData(snapshot, 0, 0);
-        ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "rgba(27, 77, 62, 0.85)";
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(startX, startY);
-        ctx.lineTo(pos.x, startY);
-        ctx.stroke();
-      } else if (state.drawTool === "highlight") {
-        ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "rgba(250, 219, 67, 0.38)";
-        ctx.lineWidth = 16;
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-      } else if (state.drawTool === "pen") {
-        ctx.globalCompositeOperation = "source-over";
-        ctx.strokeStyle = "#c53030";
-        ctx.lineWidth = 2.5;
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-      } else if (state.drawTool === "eraser") {
-        ctx.globalCompositeOperation = "destination-out";
-        ctx.lineWidth = 18;
-        ctx.lineTo(pos.x, pos.y);
-        ctx.stroke();
-      }
-    };
-
-    const endDraw = () => {
-      if (!drawing) return;
-      drawing = false;
-      const ctx = canvas.getContext("2d");
-      ctx.globalCompositeOperation = "source-over";
-      state.drawings[drawKey] = canvas.toDataURL("image/png");
-      savePersisted();
-    };
-
-    canvas.addEventListener("mousedown", startDraw);
-    canvas.addEventListener("mousemove", moveDraw);
-    window.addEventListener("mouseup", endDraw);
-    canvas.addEventListener("touchstart", startDraw, { passive: false });
-    canvas.addEventListener("touchmove", moveDraw, { passive: false });
-    window.addEventListener("touchend", endDraw);
-
-    const btnClear = document.getElementById("btnClearDraw");
-    if (btnClear) {
-      btnClear.addEventListener("click", () => {
-        const ctx = canvas.getContext("2d");
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        delete state.drawings[drawKey];
-        savePersisted();
-      });
-    }
-  }
-
-  async function toggleRecording() {
-    const statusEl = document.getElementById("recStatus");
-    const btnRec = document.getElementById("btnRecord");
-    if (isRecording && mediaRecorder) {
-      mediaRecorder.stop();
-      isRecording = false;
-      if (btnRec) {
-        btnRec.classList.remove("recording");
-        btnRec.textContent = "Bắt đầu ghi âm";
-      }
-      if (statusEl) statusEl.textContent = "Đã ghi âm";
-      return;
-    }
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      alert("Trình duyệt không hỗ trợ ghi âm microphone.");
-      return;
-    }
-
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioChunks = [];
-      mediaRecorder = new MediaRecorder(stream);
-      mediaRecorder.ondataavailable = e => {
-        if (e.data.size > 0) audioChunks.push(e.data);
-      };
-      mediaRecorder.onstop = () => {
-        const blob = new Blob(audioChunks, { type: "audio/webm" });
-        if (lastRecordingUrl) URL.revokeObjectURL(lastRecordingUrl);
-        lastRecordingUrl = URL.createObjectURL(blob);
-        stream.getTracks().forEach(t => t.stop());
-        const slot = document.getElementById("recAudioSlot");
-        if (slot) {
-          slot.innerHTML = `<audio class="rec-audio" controls src="${lastRecordingUrl}"></audio>`;
-        } else {
-          const existing = document.querySelector(".rec-audio");
-          if (existing) existing.src = lastRecordingUrl;
-        }
-      };
-      mediaRecorder.start();
-      isRecording = true;
-      if (btnRec) {
-        btnRec.classList.add("recording");
-        btnRec.textContent = "Dừng ghi âm";
-      }
-      if (statusEl) statusEl.textContent = "Đang thu âm...";
-    } catch (err) {
-      alert("Không thể truy cập microphone. Vui lòng cấp quyền micro cho trình duyệt.");
-    }
-  }
-
-  function bindTtsButtons(root) {
-    root.querySelectorAll("[data-tts]").forEach(btn => {
-      btn.addEventListener("click", () => speakText(btn.dataset.tts));
-    });
-  }
-
-  function openZoom(src, title) {
-    document.getElementById("zoomImg").src = src;
-    document.getElementById("zoomTitle").textContent = title || "Trang gốc";
-    document.getElementById("zoomModal").classList.add("open");
-  }
-
-  function closeZoom() {
-    document.getElementById("zoomModal").classList.remove("open");
-  }
-
-  function escapeAttr(str) {
-    return String(str).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-
-  function escapeHtml(str) {
-    return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  }
-
-  function renderMain() {
-    if (state.mode === "guide") renderGuideMode();
-    else if (state.mode === "allpages") renderAllPagesMode();
-    else renderPracticeWorkspace();
   }
 
   function renderAll() {
@@ -871,48 +856,69 @@
     renderTests();
     renderModePills();
     updateTimerUI();
-    renderMain();
+    updateAudioBar();
+    renderMainContent();
   }
 
-  function init() {
-    loadPersisted();
-
-    document.querySelectorAll("#modePills .mode-pill").forEach(btn => {
-      btn.addEventListener("click", () => {
-        state.mode = btn.dataset.mode;
+  // Global bindings
+  function initGlobalEvents() {
+    document.querySelectorAll("#modePills .mode-pill").forEach(pill => {
+      pill.addEventListener("click", () => {
+        state.mode = pill.dataset.mode;
         renderModePills();
-        renderMain();
+        renderMainContent();
       });
     });
 
     document.getElementById("btnResetTest").addEventListener("click", () => {
-      const book = getCurrentBook();
-      const test = getCurrentTest();
-      ["part1", "task1", "task2", "frames"].forEach(pid => {
-        const k = `${book.id}_${test.id}_${pid}`;
-        delete state.notes[k];
-        delete state.completedParts[k];
-      });
+      const k = testKey();
+      delete state.answers[k];
+      delete state.submitted[k];
       resetTimer();
       savePersisted();
-      renderMain();
+      renderAll();
     });
 
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
+
     document.getElementById("btnFinishTest").addEventListener("click", () => {
       clearInterval(timerInterval);
       state.timerRunning = false;
-      state.timerFinished = true;
-      updateTimerUI();
+      state.submitted[testKey()] = true;
+      savePersisted();
+      renderAll();
     });
 
-    document.getElementById("btnCloseZoom").addEventListener("click", closeZoom);
+    // Audio controls
+    const audioEl = document.getElementById("audioPlayer");
+    document.getElementById("btnSeekBack").addEventListener("click", () => {
+      if (!isNaN(audioEl.duration)) {
+        audioEl.currentTime = Math.max(0, audioEl.currentTime - 10);
+      }
+    });
+    document.getElementById("btnSeekFwd").addEventListener("click", () => {
+      if (!isNaN(audioEl.duration)) {
+        audioEl.currentTime = Math.min(audioEl.duration, audioEl.currentTime + 10);
+      }
+    });
+    document.getElementById("speedSelect").addEventListener("change", (e) => {
+      state.playbackRate = Number(e.target.value) || 1;
+      audioEl.playbackRate = state.playbackRate;
+      savePersisted();
+    });
+
+    // Zoom modal
+    document.getElementById("btnCloseZoom").addEventListener("click", () => {
+      document.getElementById("zoomModal").classList.remove("open");
+    });
     document.getElementById("zoomModal").addEventListener("click", (e) => {
-      if (e.target.id === "zoomModal") closeZoom();
+      if (e.target.id === "zoomModal") {
+        document.getElementById("zoomModal").classList.remove("open");
+      }
     });
-
-    renderAll();
   }
 
-  document.addEventListener("DOMContentLoaded", init);
+  loadPersisted();
+  initGlobalEvents();
+  renderAll();
 })();
