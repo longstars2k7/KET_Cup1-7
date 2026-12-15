@@ -955,25 +955,25 @@ button {
   grid-template-columns: repeat(4, 1fr);
 }
 
-/* Floating Fixed Timer at Top-Right */
-.floating-timer {
-  position: fixed;
-  top: 64px;
-  right: 20px;
-  z-index: 60;
-  background: var(--surface);
-  border: 1.5px solid #2f855a;
-  border-radius: var(--radius-md);
-  padding: 8px 14px;
-  box-shadow: var(--shadow-md);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+/* Sticky Full-Width Timer Strip inside Topbar */
+.sticky-timer-strip {
+  width: 100%;
+  border-top: 1px solid var(--border);
+  padding: 6px 24px;
   transition: all 0.2s ease;
 }
 
+.sticky-timer-inner {
+  max-width: 1320px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
 .floating-timer-label {
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -987,25 +987,28 @@ button {
   line-height: 1.15;
 }
 
-.floating-timer.is-green {
-  border-color: #2f855a;
+.sticky-timer-strip.is-green {
   background: #f3faf6;
 }
 
-.floating-timer.is-green .floating-timer-clock,
+.sticky-timer-strip.is-green .floating-timer-clock,
 .timer-clock.is-green {
   color: #1b6b45;
 }
 
-.floating-timer.is-red {
-  border-color: var(--danger);
+.sticky-timer-strip.is-red {
   background: #fdf2f2;
   animation: pulse 1.2s infinite;
 }
 
-.floating-timer.is-red .floating-timer-clock,
+.sticky-timer-strip.is-red .floating-timer-clock,
 .timer-clock.is-red {
   color: var(--danger);
+}
+
+.sidebar-card,
+.answer-sheet-card {
+  top: 110px;
 }
 
 /* Custom Audio Player Bar */
@@ -1860,8 +1863,28 @@ button {
 }
 
 @media (max-width: 1100px) {
-  .listening-workspace {
+  .listening-workspace,
+  .listening-workspace-3col {
     grid-template-columns: 1fr;
+  }
+  .sidebar-card,
+  .answer-sheet-card {
+    position: static;
+  }
+  .part-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .part-item {
+    width: auto;
+    flex: 1 1 130px;
+  }
+  .sidebar-note {
+    display: none;
+  }
+  .test-grid {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -1875,6 +1898,69 @@ button {
   .form-row {
     grid-template-columns: 1fr;
     gap: 6px;
+  }
+  .timer-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .timer-actions {
+    justify-content: stretch;
+  }
+  .timer-actions button {
+    flex: 1;
+  }
+}
+
+@media (max-width: 640px) {
+  html, body {
+    overflow-x: hidden;
+  }
+  .topbar-inner {
+    padding: 0 14px;
+    height: 50px;
+  }
+  .sticky-timer-strip {
+    padding: 6px 14px;
+  }
+  .floating-timer-clock {
+    font-size: 18px;
+  }
+  .container {
+    padding: 18px 14px 36px;
+  }
+  .hero-title {
+    font-size: 26px;
+  }
+  .audio-bar {
+    padding: 12px 14px;
+  }
+  .custom-audio-controls {
+    min-width: 0;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .audio-progress-wrap {
+    order: 3;
+    flex: 1 1 100%;
+  }
+  .part-body {
+    padding: 14px;
+  }
+  .form-paper {
+    padding: 14px;
+  }
+  .form-input {
+    max-width: 100%;
+    width: 100%;
+  }
+  .part-footer-nav {
+    flex-direction: column;
+  }
+  .footer {
+    flex-direction: column;
+    gap: 6px;
+    text-align: center;
+    padding: 16px 14px 28px;
   }
 }
 
