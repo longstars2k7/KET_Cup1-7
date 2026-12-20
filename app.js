@@ -276,17 +276,32 @@
       meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
       btnToggle.disabled = false;
       btnToggle.textContent = "Đặt lại đồng hồ";
+      btnFinish.disabled = submitted;
       btnFinish.textContent = submitted ? "Đã gửi bài" : "Gửi toàn bộ bài";
     } else if (state.timerRunning) {
       meta.textContent = isRed ? "5 phút cuối! Hãy kiểm tra lại đáp án" : "Đang làm bài · Audio tự động phát (không thể tạm dừng)";
       btnToggle.disabled = true;
       btnToggle.textContent = "Đang làm bài";
+      btnFinish.disabled = false;
       btnFinish.textContent = "Gửi toàn bộ bài";
     } else {
       meta.textContent = "Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)";
       btnToggle.disabled = false;
       btnToggle.textContent = "Bắt đầu làm bài";
+      btnFinish.disabled = true;
       btnFinish.textContent = "Gửi toàn bộ bài";
+    }
+  }
+
+  function isExamStarted() {
+    return state.timerRunning || state.timerFinished || isTestSubmitted() || state.timerSeconds < DEFAULT_TIMER_SEC;
+  }
+
+  function enterFullscreen() {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+    if (req && !document.fullscreenElement) {
+      Promise.resolve(req.call(el)).catch(() => {});
     }
   }
 
@@ -301,7 +316,10 @@
 
   function beginExam() {
     if (state.timerRunning || isTestSubmitted()) return;
+    enterFullscreen();
     state.timerRunning = true;
+    state.mode = "practice";
+    renderAll();
     startAudioFromStartButton();
     timerInterval = setInterval(() => {
       if (state.timerSeconds > 0) {
@@ -315,8 +333,6 @@
         updateAudioControlsUI();
       }
     }, 1000);
-    updateTimerUI();
-    updateAudioControlsUI();
   }
 
   function toggleTimer() {
@@ -386,6 +402,10 @@
   }
 
   function updateAudioBar() {
+    const audioBar = document.getElementById("audioBar");
+    if (audioBar) {
+      audioBar.style.display = isExamStarted() ? "" : "none";
+    }
     const book = getCurrentBook();
     const test = getCurrentTest();
     const audioEl = document.getElementById("audioPlayer");
@@ -1267,10 +1287,27 @@
     });
   }
 
+  function renderPreExamGate() {
+    const book = getCurrentBook();
+    const test = getCurrentTest();
+    document.getElementById("mainContent").innerHTML = `
+      <div class="guide-card pre-exam-card">
+        <h2 class="pre-exam-title">${escapeHtml(book.title)} · ${escapeHtml(test.title)} · Paper 2 Listening</h2>
+        <p class="pre-exam-desc">
+          Giao diện làm bài đang được ẩn trước khi bắt đầu. Ấn <strong>Bắt đầu làm bài</strong> và xác nhận quy chế để mở đề thi, tự động vào chế độ toàn màn hình và phát audio.
+        </p>
+        <button class="btn-primary" id="btnPreExamStart" type="button">Bắt đầu làm bài</button>
+      </div>
+    `;
+    document.getElementById("btnPreExamStart").addEventListener("click", toggleTimer);
+  }
+
   function renderMainContent() {
     renderResultSummaryCard();
     if (state.mode === "answerkey") {
       renderAnswerKeyView();
+    } else if (!isExamStarted()) {
+      renderPreExamGate();
     } else {
       renderPracticeWorkspace();
     }

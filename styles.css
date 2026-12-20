@@ -1551,6 +1551,28 @@ button {
   color: #fff;
 }
 
+/* Pre-Exam Gate Card */
+.pre-exam-card {
+  text-align: center;
+  padding: 42px 24px;
+}
+
+.pre-exam-title {
+  font-family: 'Newsreader', Georgia, serif;
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 8px;
+}
+
+.pre-exam-desc {
+  font-size: 14px;
+  color: var(--text-muted);
+  max-width: 540px;
+  margin: 0 auto 20px;
+  line-height: 1.6;
+}
+
 @media (max-width: 1100px) {
   .listening-workspace-3col {
     grid-template-columns: 1fr;
