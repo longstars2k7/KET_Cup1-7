@@ -955,12 +955,17 @@ button {
   grid-template-columns: repeat(4, 1fr);
 }
 
-/* Sticky Rounded Timer Card inside Topbar (matching reference screenshot) */
+/* Sticky Rounded Timer Card inside Topbar (visible when test starts) */
 .sticky-timer-wrap {
+  display: none;
   width: 100%;
   background: var(--bg);
   padding: 8px 24px;
   border-top: 1px solid var(--border);
+}
+
+.sticky-timer-wrap.visible {
+  display: block;
 }
 
 .sticky-timer-strip {
@@ -1364,6 +1369,186 @@ button {
   height: auto;
   border-radius: 6px;
   cursor: zoom-in;
+}
+
+/* Rules Modal */
+.rules-modal-card {
+  max-width: 560px;
+}
+
+.rules-modal-body {
+  padding: 18px 22px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.rules-intro {
+  margin: 0 0 10px;
+  font-weight: 600;
+}
+
+.rules-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rules-modal-foot {
+  padding: 12px 22px 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  background: #fcfcfa;
+}
+
+/* Pie Chart & Result Stats */
+.result-chart-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+  padding: 16px 18px;
+  background: #fcfcfa;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.pie-chart-box {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex-shrink: 0;
+}
+
+.pie-svg {
+  width: 132px;
+  height: 132px;
+  transform: rotate(-90deg);
+}
+
+.pie-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.pie-center-score {
+  font-family: 'Newsreader', Georgia, serif;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--primary);
+  line-height: 1.1;
+}
+
+.pie-center-sub {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.result-stats-col {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.result-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(120px, 1fr));
+  gap: 10px;
+}
+
+.stat-chip {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+
+.stat-chip-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-bottom: 2px;
+}
+
+.stat-chip-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.stat-chip.is-primary {
+  background: var(--surface-green);
+  border-color: rgba(27, 77, 62, 0.25);
+}
+
+.stat-chip.is-primary .stat-chip-val {
+  color: var(--primary);
+}
+
+.pie-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+/* Manual "Đúng" Override Button */
+.result-cell-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-manual-ok {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: all 0.12s ease;
+}
+
+.btn-manual-ok:hover {
+  border-color: #2f855a;
+  color: #1e6b43;
+  background: #f3faf6;
+}
+
+.btn-manual-ok.active {
+  background: #2f855a;
+  border-color: #2f855a;
+  color: #fff;
 }
 
 @media (max-width: 1100px) {
@@ -1976,6 +2161,9 @@ button {
   }
   .part-footer-nav {
     flex-direction: column;
+  }
+  .result-stats-grid {
+    grid-template-columns: 1fr;
   }
   .footer {
     flex-direction: column;

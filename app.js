@@ -25,6 +25,7 @@
     resultTableOpen: true,
     answers: {},      // { "ket1_t1": { "1": "B", ... } }
     flagged: {},      // { "ket1_t1": { "1": true, ... } }
+    manualCorrect: {},// { "ket1_t1": { "16": true, ... } }
     submitted: {},    // { "ket1_t1": true }
     playedAudios: {}  // { "assets/audio/...": true }
   };
@@ -46,6 +47,7 @@
       if (saved.testId) state.testId = saved.testId;
       if (saved.answers) state.answers = saved.answers;
       if (saved.flagged) state.flagged = saved.flagged;
+      if (saved.manualCorrect) state.manualCorrect = saved.manualCorrect;
       if (saved.submitted) state.submitted = saved.submitted;
       if (saved.playedAudios) state.playedAudios = saved.playedAudios;
     } catch (e) {
@@ -60,6 +62,7 @@
         testId: state.testId,
         answers: state.answers,
         flagged: state.flagged,
+        manualCorrect: state.manualCorrect,
         submitted: state.submitted,
         playedAudios: state.playedAudios
       }));
@@ -92,6 +95,12 @@
     const k = testKey(bookId, testId);
     if (!state.flagged[k]) state.flagged[k] = {};
     return state.flagged[k];
+  }
+
+  function getTestManualCorrect(bookId = state.bookId, testId = state.testId) {
+    const k = testKey(bookId, testId);
+    if (!state.manualCorrect[k]) state.manualCorrect[k] = {};
+    return state.manualCorrect[k];
   }
 
   function isTestSubmitted(bookId = state.bookId, testId = state.testId) {
@@ -147,6 +156,17 @@
     return accepted.some(v => v === u || v.replace(/\s+/g, "") === uNoSpace);
   }
 
+  function isQuestionCorrect(qNum, userVal, keyVal, bookId = state.bookId, testId = state.testId) {
+    const manual = getTestManualCorrect(bookId, testId);
+    if (manual[String(qNum)]) return true;
+    return isAnswerCorrect(qNum, userVal, keyVal);
+  }
+
+  function formatScore5(correct, total = 25) {
+    const val = (correct / total) * 5;
+    return val.toFixed(2).replace(/\.?0+$/, "");
+  }
+
   function computeTestScore(book, test) {
     const ans = getTestAnswers(book.id, test.id);
     let answered = 0;
@@ -155,12 +175,62 @@
       const u = ans[String(q)];
       if (u && String(u).trim() !== "") {
         answered++;
-        if (isAnswerCorrect(q, u, test.keys[String(q)])) {
-          correct++;
-        }
+      }
+      if (isQuestionCorrect(q, u, test.keys[String(q)], book.id, test.id)) {
+        correct++;
       }
     }
-    return { answered, correct, total: 25 };
+    return { answered, correct, total: 25, score5: formatScore5(correct, 25) };
+  }
+
+  function renderPieChartHtml(answered, correct, total = 25) {
+    const wrong = Math.max(0, answered - correct);
+    const unanswered = Math.max(0, total - answered);
+    const pct = Math.round((correct / total) * 100);
+    const score5 = formatScore5(correct, total);
+
+    const r = 52;
+    const c = 2 * Math.PI * r;
+    const lenCorrect = (correct / total) * c;
+    const lenWrong = (wrong / total) * c;
+    const lenUnanswered = Math.max(0, c - lenCorrect - lenWrong);
+
+    return `
+      <div class="result-chart-row">
+        <div class="pie-chart-box" aria-label="Biểu đồ tròn kết quả">
+          <svg class="pie-svg" viewBox="0 0 132 132">
+            <circle cx="66" cy="66" r="${r}" fill="none" stroke="#e5e3dc" stroke-width="18"></circle>
+            ${lenWrong > 0 ? `<circle cx="66" cy="66" r="${r}" fill="none" stroke="#b43c3c" stroke-width="18" stroke-dasharray="${lenWrong} ${c}" stroke-dashoffset="${-lenCorrect}"></circle>` : ""}
+            ${lenCorrect > 0 ? `<circle cx="66" cy="66" r="${r}" fill="none" stroke="#2f855a" stroke-width="18" stroke-dasharray="${lenCorrect} ${c}" stroke-dashoffset="0"></circle>` : ""}
+          </svg>
+          <div class="pie-center">
+            <span class="pie-center-score">${score5}/5</span>
+            <span class="pie-center-sub">${pct}%</span>
+          </div>
+        </div>
+        <div class="result-stats-col">
+          <div class="result-stats-grid">
+            <div class="stat-chip">
+              <div class="stat-chip-label">Đã trả lời</div>
+              <div class="stat-chip-val">${answered}/${total}</div>
+            </div>
+            <div class="stat-chip">
+              <div class="stat-chip-label">Số câu đúng</div>
+              <div class="stat-chip-val">${correct}/${total} (${pct}%)</div>
+            </div>
+            <div class="stat-chip is-primary">
+              <div class="stat-chip-label">Số điểm (thang 5)</div>
+              <div class="stat-chip-val">${score5} / 5</div>
+            </div>
+          </div>
+          <div class="pie-legend">
+            <span class="legend-item"><span class="legend-dot" style="background:#2f855a;"></span>Đúng: <strong>${correct}</strong></span>
+            <span class="legend-item"><span class="legend-dot" style="background:#b43c3c;"></span>Sai: <strong>${wrong}</strong></span>
+            <span class="legend-item"><span class="legend-dot" style="background:#e5e3dc;"></span>Chưa làm: <strong>${unanswered}</strong></span>
+          </div>
+        </div>
+      </div>
+    `;
   }
 
   // Timer
@@ -180,6 +250,7 @@
   function updateTimerUI() {
     const clock = document.getElementById("timerClock");
     const floatingBox = document.getElementById("floatingTimer");
+    const floatingWrap = floatingBox ? floatingBox.closest(".sticky-timer-wrap") : null;
     const floatingClock = document.getElementById("floatingTimerClock");
     const meta = document.getElementById("timerMeta");
     const btnToggle = document.getElementById("btnTimerToggle");
@@ -196,19 +267,25 @@
     floatingBox.classList.toggle("is-red", isRed);
     floatingBox.classList.toggle("is-green", !isRed);
 
+    if (floatingWrap) {
+      const showSticky = state.timerRunning || (state.timerSeconds < DEFAULT_TIMER_SEC && !submitted);
+      floatingWrap.classList.toggle("visible", showSticky);
+    }
+
     if (state.timerFinished || submitted) {
       meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
+      btnToggle.disabled = false;
       btnToggle.textContent = "Đặt lại đồng hồ";
       btnFinish.textContent = submitted ? "Đã gửi bài" : "Gửi toàn bộ bài";
     } else if (state.timerRunning) {
-      meta.textContent = isRed ? "5 phút cuối! Hãy kiểm tra lại đáp án" : "Đang đếm ngược · 30 phút Listening";
-      btnToggle.textContent = "Tạm dừng";
+      meta.textContent = isRed ? "5 phút cuối! Hãy kiểm tra lại đáp án" : "Đang làm bài · Audio tự động phát (không thể tạm dừng)";
+      btnToggle.disabled = true;
+      btnToggle.textContent = "Đang làm bài";
       btnFinish.textContent = "Gửi toàn bộ bài";
     } else {
-      meta.textContent = state.timerSeconds === DEFAULT_TIMER_SEC
-        ? "Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)"
-        : "Đang tạm dừng";
-      btnToggle.textContent = state.timerSeconds === DEFAULT_TIMER_SEC ? "Bắt đầu luyện" : "Tiếp tục";
+      meta.textContent = "Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)";
+      btnToggle.disabled = false;
+      btnToggle.textContent = "Bắt đầu làm bài";
       btnFinish.textContent = "Gửi toàn bộ bài";
     }
   }
@@ -222,33 +299,34 @@
     });
   }
 
+  function beginExam() {
+    if (state.timerRunning || isTestSubmitted()) return;
+    state.timerRunning = true;
+    startAudioFromStartButton();
+    timerInterval = setInterval(() => {
+      if (state.timerSeconds > 0) {
+        state.timerSeconds--;
+        updateTimerUI();
+      } else {
+        clearInterval(timerInterval);
+        state.timerRunning = false;
+        state.timerFinished = true;
+        updateTimerUI();
+        updateAudioControlsUI();
+      }
+    }, 1000);
+    updateTimerUI();
+    updateAudioControlsUI();
+  }
+
   function toggleTimer() {
     if (state.timerFinished || isTestSubmitted()) {
       resetTimer();
       return;
     }
-    const isFreshStart = !state.timerRunning && state.timerSeconds === DEFAULT_TIMER_SEC;
-    if (state.timerRunning) {
-      clearInterval(timerInterval);
-      state.timerRunning = false;
-    } else {
-      state.timerRunning = true;
-      if (isFreshStart) {
-        startAudioFromStartButton();
-      }
-      timerInterval = setInterval(() => {
-        if (state.timerSeconds > 0) {
-          state.timerSeconds--;
-          updateTimerUI();
-        } else {
-          clearInterval(timerInterval);
-          state.timerRunning = false;
-          state.timerFinished = true;
-          updateTimerUI();
-        }
-      }, 1000);
+    if (!state.timerRunning) {
+      document.getElementById("rulesModal").classList.add("open");
     }
-    updateTimerUI();
   }
 
   function resetTimer() {
@@ -288,11 +366,16 @@
       lockTag.classList.remove("unlocked");
       btnPlay.disabled = true;
       btnPlay.textContent = "✓ Đã nghe xong (1/1)";
+    } else if (state.timerRunning) {
+      lockTag.textContent = "🔒 Đang làm bài · Không tạm dừng / tua";
+      lockTag.classList.remove("unlocked");
+      btnPlay.disabled = !audioEl.paused;
+      btnPlay.textContent = audioEl.paused ? "▶ Phát Audio (1 lần)" : "🔊 Đang phát (không thể dừng)";
     } else {
       lockTag.textContent = "🔒 Nghe 1 lần · Không tua";
       lockTag.classList.remove("unlocked");
-      btnPlay.disabled = false;
-      btnPlay.textContent = audioEl.paused ? "▶ Phát Audio" : "⏸ Tạm dừng";
+      btnPlay.disabled = true;
+      btnPlay.textContent = "Ấn 'Bắt đầu làm bài' để phát";
     }
 
     const dur = audioEl.duration || 0;
@@ -331,6 +414,9 @@
       currentAudioSrc = targetSrc;
       lastValidAudioTime = 0;
       audioEl.src = targetSrc;
+      if (state.timerRunning && !submitted && !state.playedAudios[currentAudioSrc]) {
+        audioEl.play().catch(() => {});
+      }
     }
     audioEl.defaultPlaybackRate = 1;
     audioEl.playbackRate = 1;
@@ -370,11 +456,11 @@
 
     const grid = document.getElementById("testGrid");
     grid.innerHTML = book.tests.map(t => {
-      const { answered, correct, total } = computeTestScore(book, t);
+      const { answered, correct, total, score5 } = computeTestScore(book, t);
       const submitted = isTestSubmitted(book.id, t.id);
       let sub = `Paper 2 · Listening · 25 câu`;
       if (submitted) {
-        sub = `Điểm: ${correct}/${total} (${Math.round((correct / total) * 100)}%)`;
+        sub = `Điểm: ${score5}/5 (${correct}/${total} câu)`;
       } else if (answered > 0) {
         sub = `Đã trả lời ${answered}/${total} câu`;
       }
@@ -403,6 +489,15 @@
     });
   }
 
+  function toggleManualCorrect(qNum) {
+    const manual = getTestManualCorrect();
+    const qStr = String(qNum);
+    manual[qStr] = !manual[qStr];
+    if (!manual[qStr]) delete manual[qStr];
+    savePersisted();
+    renderAll();
+  }
+
   function renderResultSummaryCard() {
     const container = document.getElementById("resultSummaryContainer");
     if (!isTestSubmitted() || state.mode !== "practice") {
@@ -413,28 +508,37 @@
     const book = getCurrentBook();
     const test = getCurrentTest();
     const ans = getTestAnswers();
-    const { correct, total } = computeTestScore(book, test);
+    const manual = getTestManualCorrect();
+    const { answered, correct, total, score5 } = computeTestScore(book, test);
 
     const rowsHtml = Array.from({ length: 25 }, (_, i) => {
       const q = i + 1;
       const qStr = String(q);
       const userVal = ans[qStr] || "";
       const keyVal = test.keys[qStr] || "";
-      const ok = userVal ? isAnswerCorrect(q, userVal, keyVal) : false;
+      const autoOk = userVal ? isAnswerCorrect(q, userVal, keyVal) : false;
+      const isManual = Boolean(manual[qStr]);
+      const ok = autoOk || isManual;
       return `
         <tr>
           <td><strong>${q}</strong></td>
           <td>${userVal ? escapeHtml(userVal) : "<span style='color:var(--text-light)'>—</span>"}</td>
           <td><strong>${escapeHtml(keyVal)}</strong></td>
-          <td style="font-weight:700;color:${ok ? "#1e6b43" : "var(--danger)"}">${ok ? "Đúng" : "Sai"}</td>
+          <td>
+            <div class="result-cell-actions">
+              <span style="font-weight:700;color:${ok ? "#1e6b43" : "var(--danger)"}">${ok ? (isManual && !autoOk ? "Đúng (tự chấm)" : "Đúng") : "Sai"}</span>
+              ${!autoOk ? `<button type="button" class="btn-manual-ok ${isManual ? "active" : ""}" data-manual-ok="${q}">${isManual ? "✓ Đã tính đúng" : "Đúng"}</button>` : ""}
+            </div>
+          </td>
         </tr>
       `;
     }).join("");
 
     container.innerHTML = `
       <div class="result-summary-card">
-        <h3 class="result-summary-title">${escapeHtml(book.title)} · ${escapeHtml(test.title)} · Đúng ${correct}/${total} câu</h3>
-        <p class="result-summary-sub">Đã hoàn thành bài thi Paper 2 Listening. Bạn có thể tua và nghe lại audio hoặc xem chi tiết từng câu.</p>
+        <h3 class="result-summary-title">${escapeHtml(book.title)} · ${escapeHtml(test.title)} · Đúng ${correct}/${total} câu (${score5}/5 điểm)</h3>
+        <p class="result-summary-sub">Đã hoàn thành bài thi Paper 2 Listening. Bạn có thể tua và nghe lại audio hoặc bấm nút "Đúng" để tự chấm bổ sung.</p>
+        ${renderPieChartHtml(answered, correct, total)}
         <button class="btn-outline" id="btnOpenFullKey" type="button">Xem đáp án và Test Key mẫu gốc</button>
         <div>
           <button class="result-table-toggle" id="btnToggleResultTable" type="button">
@@ -466,6 +570,11 @@
     document.getElementById("btnToggleResultTable").addEventListener("click", () => {
       state.resultTableOpen = !state.resultTableOpen;
       renderResultSummaryCard();
+    });
+    container.querySelectorAll(".btn-manual-ok[data-manual-ok]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        toggleManualCorrect(btn.dataset.manualOk);
+      });
     });
   }
 
@@ -537,18 +646,18 @@
       if (isFlagged) {
         dot.classList.add("flagged");
       } else if (submitted) {
-        dot.classList.add(isAnswerCorrect(q, val, test.keys[String(q)]) ? "correct" : "wrong");
+        dot.classList.add(isQuestionCorrect(q, val, test.keys[String(q)]) ? "correct" : "wrong");
       } else if (hasVal) {
         dot.classList.add("answered");
       }
     }
 
     // Update test card subtitle
-    const { answered, correct, total } = computeTestScore(book, test);
+    const { answered, correct, total, score5 } = computeTestScore(book, test);
     const activeCardSub = document.querySelector(`.test-card[data-test="${test.id}"] .test-card-sub`);
     if (activeCardSub) {
       if (submitted) {
-        activeCardSub.textContent = `Điểm: ${correct}/${total} (${Math.round((correct / total) * 100)}%)`;
+        activeCardSub.textContent = `Điểm: ${score5}/5 (${correct}/${total} câu)`;
       } else if (answered > 0) {
         activeCardSub.textContent = `Đã trả lời ${answered}/${total} câu`;
       } else {
@@ -585,7 +694,7 @@
       const qStr = String(q.num);
       const userVal = ans[qStr] || "";
       const keyVal = keys[qStr] || "";
-      const ok = submitted && isAnswerCorrect(q.num, userVal, keyVal);
+      const ok = submitted && isQuestionCorrect(q.num, userVal, keyVal);
       const cardCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
 
       html += `
@@ -634,7 +743,7 @@
       const qStr = String(item.num);
       const userVal = ans[qStr] || "";
       const keyVal = keys[qStr] || "";
-      const ok = submitted && isAnswerCorrect(item.num, userVal, keyVal);
+      const ok = submitted && isQuestionCorrect(item.num, userVal, keyVal);
       const rowCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
 
       html += `
@@ -695,7 +804,7 @@
       const qStr = String(q.num);
       const userVal = ans[qStr] || "";
       const keyVal = keys[qStr] || "";
-      const ok = submitted && isAnswerCorrect(q.num, userVal, keyVal);
+      const ok = submitted && isQuestionCorrect(q.num, userVal, keyVal);
       const cardCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
 
       html += `
@@ -750,7 +859,7 @@
         const qStr = String(row.num);
         const userVal = ans[qStr] || "";
         const keyVal = keys[qStr] || "";
-        const ok = submitted && isAnswerCorrect(row.num, userVal, keyVal);
+        const ok = submitted && isQuestionCorrect(row.num, userVal, keyVal);
         const inpCls = submitted ? (ok ? "is-correct" : "is-wrong") : "";
 
         html += `
@@ -872,7 +981,7 @@
               const isFlagged = Boolean(flags[String(q)]);
               let cls = "";
               if (isFlagged) cls = "flagged";
-              else if (submitted) cls = isAnswerCorrect(q, u, keys[String(q)]) ? "correct" : "wrong";
+              else if (submitted) cls = isQuestionCorrect(q, u, keys[String(q)]) ? "correct" : "wrong";
               else if (u && String(u).trim() !== "") cls = "answered";
               return `<button type="button" class="q-nav-dot ${cls}" data-qnav="${q}">${q}</button>`;
             }).join("")}
@@ -954,7 +1063,8 @@
     const book = getCurrentBook();
     const test = getCurrentTest();
     const ans = getTestAnswers();
-    const { answered, correct, total } = computeTestScore(book, test);
+    const manual = getTestManualCorrect();
+    const { answered, correct, total, score5 } = computeTestScore(book, test);
 
     const rowsHtml = Array.from({ length: 25 }, (_, i) => {
       const q = i + 1;
@@ -962,9 +1072,11 @@
       const partIdx = Math.ceil(q / 5);
       const userVal = ans[qStr] || "";
       const keyVal = test.keys[qStr] || "";
-      const ok = userVal ? isAnswerCorrect(q, userVal, keyVal) : false;
-      const statusText = !userVal ? "Chưa làm" : (ok ? "✓ Đúng" : "✗ Sai");
-      const statusColor = !userVal ? "var(--text-muted)" : (ok ? "#1e6b43" : "var(--danger)");
+      const autoOk = userVal ? isAnswerCorrect(q, userVal, keyVal) : false;
+      const isManual = Boolean(manual[qStr]);
+      const ok = autoOk || isManual;
+      const statusText = !userVal && !isManual ? "Chưa làm" : (ok ? (isManual && !autoOk ? "✓ Đúng (tự chấm)" : "✓ Đúng") : "✗ Sai");
+      const statusColor = !userVal && !isManual ? "var(--text-muted)" : (ok ? "#1e6b43" : "var(--danger)");
 
       return `
         <tr>
@@ -972,7 +1084,12 @@
           <td>Part ${partIdx}</td>
           <td>${userVal ? escapeHtml(userVal) : "<span style='color:var(--text-light)'>—</span>"}</td>
           <td><strong>${escapeHtml(keyVal)}</strong></td>
-          <td style="font-weight:700;color:${statusColor}">${statusText}</td>
+          <td>
+            <div class="result-cell-actions">
+              <span style="font-weight:700;color:${statusColor}">${statusText}</span>
+              ${!autoOk ? `<button type="button" class="btn-manual-ok ${isManual ? "active" : ""}" data-manual-ok="${q}">${isManual ? "✓ Đã tính đúng" : "Đúng"}</button>` : ""}
+            </div>
+          </td>
         </tr>
       `;
     }).join("");
@@ -993,11 +1110,12 @@
           <div>
             <h2 class="section-heading" style="margin:0 0 4px;">Đáp án chính thức · ${escapeHtml(book.title)} · ${escapeHtml(test.title)}</h2>
             <div style="font-size:13px;color:var(--text-muted);">
-              Đã trả lời: <strong>${answered}/${total}</strong> · Số câu đúng: <strong>${correct}/${total}</strong> (${Math.round((correct / total) * 100)}%)
+              Đã trả lời: <strong>${answered}/${total}</strong> · Số câu đúng: <strong>${correct}/${total}</strong> (${Math.round((correct / total) * 100)}%) · Số điểm: <strong>${score5}/5</strong>
             </div>
           </div>
           <button class="btn-primary" id="btnBackToPractice" type="button">Quay lại làm bài</button>
         </div>
+        ${renderPieChartHtml(answered, correct, total)}
         <table class="guide-table">
           <thead>
             <tr>
@@ -1019,6 +1137,12 @@
     document.getElementById("btnBackToPractice").addEventListener("click", () => {
       state.mode = "practice";
       renderAll();
+    });
+
+    document.querySelectorAll(".btn-manual-ok[data-manual-ok]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        toggleManualCorrect(btn.dataset.manualOk);
+      });
     });
 
     document.querySelectorAll(".zoomable-img").forEach(img => {
@@ -1175,6 +1299,7 @@
       const test = getCurrentTest();
       delete state.answers[k];
       delete state.flagged[k];
+      delete state.manualCorrect[k];
       delete state.submitted[k];
 
       // Allow re-listening when resetting the test
@@ -1197,12 +1322,31 @@
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
     document.getElementById("btnFinishTest").addEventListener("click", submitCurrentTest);
 
+    // Rules modal
+    const rulesModal = document.getElementById("rulesModal");
+    const closeRules = () => rulesModal.classList.remove("open");
+    document.getElementById("btnCloseRules").addEventListener("click", closeRules);
+    document.getElementById("btnCancelRules").addEventListener("click", closeRules);
+    rulesModal.addEventListener("click", (e) => {
+      if (e.target.id === "rulesModal") closeRules();
+    });
+    document.getElementById("btnConfirmStart").addEventListener("click", () => {
+      closeRules();
+      beginExam();
+    });
+
     // Custom audio controls
     const audioEl = document.getElementById("audioPlayer");
 
     document.getElementById("btnAudioPlay").addEventListener("click", () => {
       const submitted = isTestSubmitted();
-      if (!submitted && state.playedAudios[currentAudioSrc]) return;
+      if (!submitted) {
+        if (!state.timerRunning || state.playedAudios[currentAudioSrc]) return;
+        if (audioEl.paused) {
+          audioEl.play().catch(() => {});
+        }
+        return;
+      }
       if (audioEl.paused) {
         audioEl.play().catch(() => {});
       } else {
@@ -1241,7 +1385,12 @@
     });
 
     audioEl.addEventListener("play", updateAudioControlsUI);
-    audioEl.addEventListener("pause", updateAudioControlsUI);
+    audioEl.addEventListener("pause", () => {
+      if (state.timerRunning && !isTestSubmitted() && !audioEl.ended && !state.playedAudios[currentAudioSrc]) {
+        audioEl.play().catch(() => {});
+      }
+      updateAudioControlsUI();
+    });
     audioEl.addEventListener("loadedmetadata", updateAudioControlsUI);
 
     audioEl.addEventListener("ended", () => {

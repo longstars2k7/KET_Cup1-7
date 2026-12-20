@@ -78,7 +78,7 @@
         <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)</span>
       </div>
       <div class="timer-actions">
-        <button class="btn-outline" id="btnTimerToggle">Bắt đầu luyện</button>
+        <button class="btn-outline" id="btnTimerToggle">Bắt đầu làm bài</button>
         <button class="btn-primary" id="btnFinishTest">Gửi toàn bộ bài</button>
       </div>
     </section>
@@ -122,6 +122,29 @@
     <span id="footerBook">KET · CUP 1–4</span>
     <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–4 · Bài làm tự lưu trên thiết bị</span>
   </footer>
+
+  <!-- Exam Rules Modal -->
+  <div class="modal-backdrop" id="rulesModal" role="dialog" aria-modal="true" aria-label="Quy chế làm bài">
+    <div class="modal-content rules-modal-card">
+      <div class="modal-head">
+        <strong>Quy chế làm bài · Paper 2 Listening</strong>
+        <button class="btn-outline" id="btnCloseRules" type="button">Đóng</button>
+      </div>
+      <div class="rules-modal-body">
+        <p class="rules-intro">Vui lòng đọc kỹ quy chế trước khi bắt đầu làm bài:</p>
+        <ul class="rules-list">
+          <li><strong>Thời gian làm bài:</strong> 30 phút (bao gồm 8 phút chuyển đáp án). Đồng hồ luôn cố định ở trên cùng (xanh lá khi còn trên 5 phút, chuyển đỏ ở 5 phút cuối).</li>
+          <li><strong>Phát audio tự động:</strong> Ngay khi ấn sẵn sàng, file nghe sẽ tự động phát và chỉ nghe <strong>1 lần duy nhất</strong>.</li>
+          <li><strong>Không tạm dừng / Không tua:</strong> Trong suốt thời gian làm bài, không được tạm dừng, không được tua và không chỉnh tốc độ phát audio.</li>
+          <li><strong>Nộp bài &amp; Xem kết quả:</strong> Sau khi nộp bài, bạn có thể nghe lại và tua audio tự do, xem đáp án chính thức, Test Key gốc và tự chấm bổ sung nếu cần.</li>
+        </ul>
+      </div>
+      <div class="rules-modal-foot">
+        <button class="btn-outline" id="btnCancelRules" type="button">Quay lại</button>
+        <button class="btn-primary" id="btnConfirmStart" type="button">Sẵn sàng · Bắt đầu làm bài</button>
+      </div>
+    </div>
+  </div>
 
   <!-- Zoom Modal -->
   <div class="modal-backdrop" id="zoomModal" role="dialog" aria-modal="true" aria-label="Phóng to hình đề">
